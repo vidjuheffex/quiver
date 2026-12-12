@@ -1,5 +1,23 @@
 ;;; quiver-eglot.el --- Eglot semantic provider -*- lexical-binding: t; -*-
+;; Author: Julian Herrera <vidjuheffex@users.noreply.github.com>
+;; Assisted-by: ChatGPT:GPT-6.2
 ;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; This file is part of Quiver.
+;;
+;; Quiver is free software: you can redistribute it and/or modify it
+;; under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+;;
+;; Quiver is distributed in the hope that it will be useful, but WITHOUT
+;; ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+;; or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public
+;; License for more details.
+;;
+;; You should have received a copy of the GNU General Public License
+;; along with Quiver.  If not, see <https://www.gnu.org/licenses/>.
+
 ;;; Commentary:
 ;; Uses Eglot's existing connection and position encoding.  No second server.
 ;; The two private Eglot functions used for parameter construction and pending

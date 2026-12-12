@@ -1,9 +1,38 @@
-;;; quiver.el --- Native transient buffer arrows -*- lexical-binding: t; -*-
+;;; quiver.el --- Semantic binding arrows for source buffers -*- lexical-binding: t; -*-
+;; Author: Julian Herrera <vidjuheffex@users.noreply.github.com>
+;; Assisted-by: ChatGPT:GPT-6.2
 ;; SPDX-License-Identifier: GPL-3.0-or-later
-;; Version: 0.0.4
+;; URL: https://github.com/vidjuheffex/quiver
+;; Keywords: tools, languages
+;; Version: 0.1.0
 ;; Package-Requires: ((emacs "30.1"))
+
+;; This file is part of Quiver.
+;;
+;; Quiver is free software: you can redistribute it and/or modify it
+;; under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+;;
+;; Quiver is distributed in the hope that it will be useful, but WITHOUT
+;; ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+;; or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public
+;; License for more details.
+;;
+;; You should have received a copy of the GNU General Public License
+;; along with Quiver.  If not, see <https://www.gnu.org/licenses/>.
+
 ;;; Commentary:
-;; Range-based renderer.  See quiver-mode.el for semantic providers.
+;; Quiver draws transient arrows from definitions to their references
+;; using semantic information from Eglot, lsp-mode or Emacs's built-in
+;; Lisp scope analyzer.  Native graphical arrows use the macOS NS port;
+;; other builds use a highlighting-only fallback.
+;;
+;; Enable the corresponding provider in its mode hook, or invoke one of
+;; the provider enable commands in an existing source buffer.  The native
+;; renderer is optional and is built only on explicit request with
+;; M-x quiver-build-native.  See the project homepage for installation,
+;; customization and platform limitations.
 ;;; Code:
 
 (require 'cl-lib)
@@ -21,7 +50,7 @@
 
 (defcustom quiver-flip-y nil
   "Invert clip-local Y coordinates when constructing native paths.
-The default was verified with the Milestone 0 macOS prototype."
+The default uses the macOS renderer's normal coordinate orientation."
   :type 'boolean)
 
 (defcustom quiver-line-width 1.8
@@ -89,7 +118,7 @@ Lanes compress when the window has insufficient room."
     (let ((file (expand-file-name (concat "quiver-native" module-file-suffix)
                                   quiver--directory)))
       (unless (file-exists-p file)
-        (user-error "Native module not built: run make in %s" quiver--directory))
+        (user-error "Native module not built: run M-x quiver-build-native (in %s)" quiver--directory))
       (module-load file)))
   (unless (and (fboundp 'quiver-native-bind)
                (fboundp 'quiver-native-update)
@@ -351,7 +380,7 @@ glyphs for global obstacle avoidance."
         (let (result)
           (dolist (target targets)
             (when (< (length result) limit)
-              (when-let ((curve (quiver--curve source target width height (length result))))
+              (when-let* ((curve (quiver--curve source target width height (length result))))
                 (push curve result))))
           (nreverse result))
       (let ((gap (max 0.5 quiver-arrow-gap))
@@ -359,7 +388,7 @@ glyphs for global obstacle avoidance."
             (count 0) groups)
         (dolist (target (quiver--ordered-targets source targets))
           (when (< count limit)
-            (when-let ((side (quiver--route-side source target width height gap inset)))
+            (when-let* ((side (quiver--route-side source target width height gap inset)))
               (push target (alist-get side groups))
               (cl-incf count))))
         (cl-loop for side in '(top bottom left right)
@@ -450,7 +479,7 @@ selected.  Automatic sessions must still own the current semantic window."
 A delayed callback for EXPECTED must not touch a replacement session."
   (when (or (null expected) (eq expected quiver--session))
     (setq quiver--timer nil)
-    (when-let ((session quiver--session))
+    (when-let* ((session quiver--session))
       (let ((quiver--refreshing session))
         (condition-case err
             (when (quiver--session-ready-p session)

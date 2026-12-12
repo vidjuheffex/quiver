@@ -1,5 +1,5 @@
 EMACS ?= emacs
-.PHONY: all test byte-compile package-smoke lsp-mode-test native-smoke demo manual-demo routing-demo elisp-demo highlight-demo eglot-demo clean
+.PHONY: all test byte-compile package-smoke package-lint melpa-smoke lsp-mode-test native-smoke demo manual-demo routing-demo elisp-demo highlight-demo eglot-demo clean
 all:
 	EMACS="$(EMACS)" EMACS_INCLUDE="$(EMACS_INCLUDE)" ./build.sh
 
@@ -12,6 +12,13 @@ byte-compile:
 # Exercise package.el's VC installation and generated autoloads in isolation.
 package-smoke:
 	"$(EMACS)" -Q --batch -l tests/quiver-package-smoke.el
+
+# Release checks; dependencies are installed explicitly, not by Quiver.
+package-lint:
+	"$(EMACS)" -Q --batch -l tests/quiver-package-lint.el
+
+melpa-smoke:
+	"$(EMACS)" -Q --batch -l tests/quiver-melpa-smoke.el
 
 # Optional real-client integration. Install lsp-mode separately.
 lsp-mode-test:

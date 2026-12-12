@@ -1,5 +1,25 @@
 ;;; quiver-lsp.el --- Shared LSP binding protocol -*- lexical-binding: t; -*-
+;; Author: Julian Herrera <vidjuheffex@users.noreply.github.com>
+;; Assisted-by: ChatGPT:GPT-6.2
 ;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; This file is part of Quiver.
+;;
+;; Quiver is free software: you can redistribute it and/or modify it
+;; under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+;;
+;; Quiver is distributed in the hope that it will be useful, but WITHOUT
+;; ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+;; or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public
+;; License for more details.
+;;
+;; You should have received a copy of the GNU General Public License
+;; along with Quiver.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+;; Shared protocol normalization and asynchronous request handling.
 ;;; Code:
 (require 'quiver-mode)
 
@@ -85,7 +105,7 @@ same start.  Never infer a binding from a matching identifier spelling."
          (locations (delete-dups (mapcar #'quiver-lsp--location items)))
          (location (and (= (length locations) 1) (car locations))))
     (when (and location (equal (car location) uri))
-      (when-let ((range (funcall convert (cadr location) t)))
+      (when-let* ((range (funcall convert (cadr location) t)))
         (let ((same-start (cl-remove-if-not
                            (lambda (item) (= (car item) (car range))) occurrences)))
           (cond ((member range same-start) range)

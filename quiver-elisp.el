@@ -1,5 +1,23 @@
 ;;; quiver-elisp.el --- Native Emacs Lisp semantic provider -*- lexical-binding: t; -*-
+;; Author: Julian Herrera <vidjuheffex@users.noreply.github.com>
+;; Assisted-by: ChatGPT:GPT-6.2
 ;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; This file is part of Quiver.
+;;
+;; Quiver is free software: you can redistribute it and/or modify it
+;; under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+;;
+;; Quiver is distributed in the hope that it will be useful, but WITHOUT
+;; ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+;; or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public
+;; License for more details.
+;;
+;; You should have received a copy of the GNU General Public License
+;; along with Quiver.  If not, see <https://www.gnu.org/licenses/>.
+
 ;;; Commentary:
 ;; Optional adapter for Emacs 31's elisp-scope.  Never vendor or require
 ;; the analyzer at load time, so the rest of Quiver works on Emacs 30.
@@ -114,7 +132,7 @@ load the code being inspected.  Preserve point, narrowing and match data."
     (save-excursion
       (save-restriction
         (widen)
-        (when-let ((bounds (quiver-elisp--form-bounds position)))
+        (when-let* ((bounds (quiver-elisp--form-bounds position)))
           (let ((events nil)
                 ;; Circular reader data has no useful written scope here.
                 (read-circle nil))
@@ -122,7 +140,7 @@ load the code being inspected.  Preserve point, narrowing and match data."
             (elisp-scope-analyze-form
              (lambda (role pos symbol id def)
                (when (and id (quiver-elisp--local-role-p role symbol))
-                 (when-let ((range (quiver-elisp--symbol-range pos symbol bounds)))
+                 (when-let* ((range (quiver-elisp--symbol-range pos symbol bounds)))
                    (push (list id def range) events)))))
             ;; The reader and syntax parser must agree about the form.
             (when (= (point) (cdr bounds))
