@@ -57,12 +57,12 @@ else
     if [[ "$target" != "$host" ]]; then
         echo 'Use a compiler for the running Emacs architecture.' >&2; exit 1
     fi
-    if ! pkg-config --exists cairo xcb xcb-shape; then
-        echo 'Install the Cairo, XCB and XCB Shape development packages.' >&2
+    if ! pkg-config --exists cairo xcb xcb-shape xcb-damage xcb-xfixes; then
+        echo 'Install the Cairo, XCB, Shape, Damage and XFixes development packages.' >&2
         exit 1
     fi
-    read -r -a flags <<< "$(pkg-config --cflags cairo xcb xcb-shape)"
-    read -r -a libs <<< "$(pkg-config --libs cairo xcb xcb-shape)"
+    read -r -a flags <<< "$(pkg-config --cflags cairo xcb xcb-shape xcb-damage xcb-xfixes)"
+    read -r -a libs <<< "$(pkg-config --libs cairo xcb xcb-shape xcb-damage xcb-xfixes)"
     output="quiver-x11$suffix"
     "${CC:-cc}" -std=c11 -Wall -Wextra -O2 -fPIC -shared \
         -I "$EMACS_INCLUDE" "${flags[@]}" native/quiver-x11.c \

@@ -10,6 +10,11 @@ The shape uses binary coverage and solid stroke color for nonzero opacity.
 It deliberately does not rely on ARGB child-window compositing (which
 does not blend the child's pixels with its parent's). It works without
 a compositor; smoother per-pixel alpha is separate future work.
+For 32-bit ARGB parents, the renderer also requests a full parent damage
+notification on actual map/unmap transitions when Damage 1.1 and XFixes 2
+are available. This addresses a Picom/Xvfb incremental-repaint artifact
+without writing into the parent's drawable or changing compositor settings.
+The native diagnostics report parent depth and repaint count.
 
 ## Docker desktop
 

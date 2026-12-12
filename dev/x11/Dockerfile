@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     emacs-gtk fonts-dejavu-core \
     xvfb xauth x11-utils x11vnc novnc websockify openbox picom xdotool scrot \
     rsync python3 python3-pil file \
-    libcairo2-dev libxcb1-dev libxcb-shape0-dev libx11-dev libxrender-dev libxext-dev libxfixes-dev \
+    libcairo2-dev libxcb1-dev libxcb-shape0-dev libxcb-damage0-dev libxcb-xfixes0-dev libx11-dev libxrender-dev libxext-dev libxfixes-dev \
     libxcomposite-dev libxdamage-dev libxi-dev libxrandr-dev libgtk-3-dev \
     && rm -rf /var/lib/apt/lists/*
 

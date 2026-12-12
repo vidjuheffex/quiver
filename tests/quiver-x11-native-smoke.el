@@ -121,6 +121,10 @@
                         (= (plist-get info :input-rectangles) 0)
                         (= (length curves) 1))
              (error "Unexpected native surface: %S / %S" info geometry))
+           (when (and (= (plist-get info :parent-depth) 32)
+                      (not (and (plist-get info :damage-repaint)
+                                (> (plist-get info :repaint-count) 0))))
+             (error "ARGB parent did not receive repaint notification: %S" info))
            (setq quiver-test-x11-window-id (plist-get info :window))
            (unless (eq :unchanged
                        (quiver--paint clip curves (quiver--style quiver-test-x11-parent)

@@ -11,6 +11,8 @@
 #include <cairo.h>
 #include <xcb/xcb.h>
 #include <xcb/shape.h>
+#include <xcb/damage.h>
+#include <xcb/xfixes.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -28,7 +30,9 @@ int plugin_is_GPL_compatible;
 static xcb_connection_t *connection;
 static xcb_window_t parent, surface, root;
 static uint32_t red_mask, green_mask, blue_mask, alpha_mask;
-static bool mapped;
+static bool mapped, damage_repaint;
+static uint8_t parent_depth;
+static uint32_t repaint_count;
 static ptrdiff_t last_n = -1;
 static double last_clip[4], last_style[5], last_curves[MAX_CURVES][8];
 static bool last_flip;
@@ -58,16 +62,65 @@ static bool checked(xcb_void_cookie_t cookie)
     return ok;
 }
 
+/* Picom's XRender incremental damage path on Xvfb can repaint the
+   bounding box of an ARGB child as black, even though its bounding shape
+   consists solely of stroke pixels.  Explicitly damage the complete
+   ARGB parent after mapping/unmapping; no parent pixels are written.
+   This also works with a nested ARGB client window.  Keep the optional
+   extensions and checked errors confined to our own connection. */
+static bool supports_damage_repaint(void)
+{
+    const xcb_query_extension_reply_t *fixes =
+        xcb_get_extension_data(connection, &xcb_xfixes_id);
+    const xcb_query_extension_reply_t *damage =
+        xcb_get_extension_data(connection, &xcb_damage_id);
+    if (!fixes || !fixes->present || !damage || !damage->present)
+        return false;
+    xcb_xfixes_query_version_reply_t *fv = xcb_xfixes_query_version_reply(
+        connection, xcb_xfixes_query_version(connection, 2, 0), NULL);
+    xcb_damage_query_version_reply_t *dv = xcb_damage_query_version_reply(
+        connection, xcb_damage_query_version(connection, 1, 1), NULL);
+    bool ok = fv && fv->major_version >= 2 && dv &&
+        (dv->major_version > 1 ||
+         (dv->major_version == 1 && dv->minor_version >= 1));
+    free(fv);
+    free(dv);
+    return ok;
+}
+
+static void repaint_parent(void)
+{
+    if (!connection || !parent || !damage_repaint) return;
+    xcb_get_geometry_reply_t *geom = xcb_get_geometry_reply(
+        connection, xcb_get_geometry(connection, parent), NULL);
+    if (!geom) return;
+    xcb_rectangle_t rect = {0, 0, geom->width, geom->height};
+    free(geom);
+    xcb_xfixes_region_t region = xcb_generate_id(connection);
+    if (!checked(xcb_xfixes_create_region_checked(connection, region, 1, &rect)))
+        return;
+    if (checked(xcb_damage_add_checked(connection, parent, region)))
+        ++repaint_count;
+    checked(xcb_xfixes_destroy_region_checked(connection, region));
+}
+
 static void clear(void)
 {
     /* A separate connection owns exactly this session's resources.
        Closing it also destroys a mapped window after an interrupted update. */
-    if (connection) xcb_disconnect(connection);
+    if (connection) {
+        if (mapped && surface &&
+            checked(xcb_unmap_window_checked(connection, surface)))
+            repaint_parent();
+        xcb_disconnect(connection);
+    }
     connection = NULL;
     parent = surface = root = XCB_NONE;
     mapped = false;
     last_n = -1;
-    rectangle_count = 0;
+    rectangle_count = repaint_count = 0;
+    parent_depth = 0;
+    damage_repaint = false;
 }
 
 static emacs_value xerror(emacs_env *env, const char *message)
@@ -85,6 +138,7 @@ static bool hide(void)
         return false;
     }
     mapped = false;
+    repaint_parent();
     return true;
 }
 
@@ -182,11 +236,13 @@ static emacs_value module_bind(emacs_env *env, ptrdiff_t nargs, emacs_value *arg
         && find_visual(attrs->visual);
     if (geom) {
         root = geom->root;
+        parent_depth = geom->depth;
         alpha_mask = geom->depth == 32 ? ~(red_mask | green_mask | blue_mask) : 0;
     }
     free(attrs);
     free(geom);
     if (!ok) return xerror(env, "Quiver X11: parent is not a live TrueColor window");
+    damage_repaint = parent_depth == 32 && supports_damage_repaint();
     return env->intern(env, "t");
 }
 
@@ -371,6 +427,7 @@ static emacs_value module_update(emacs_env *env, ptrdiff_t nargs, emacs_value *a
     if (ok) ok = checked(xcb_clear_area_checked(connection, 0, surface, 0, 0, 0, 0));
     if (!ok) return xerror(env, "Quiver X11: could not update child surface");
     mapped = true;
+    repaint_parent();
     rectangle_count = count;
     memcpy(last_clip, clip, sizeof(clip));
     memcpy(last_style, style, sizeof(style));
@@ -423,6 +480,9 @@ static emacs_value module_inspect(emacs_env *env, ptrdiff_t n, emacs_value *args
         env->intern(env, ":input-rectangles"), env->make_integer(env, input_rectangles),
         env->intern(env, ":root-x"), env->make_integer(env, root_x),
         env->intern(env, ":root-y"), env->make_integer(env, root_y),
+        env->intern(env, ":parent-depth"), env->make_integer(env, parent_depth),
+        env->intern(env, ":damage-repaint"), env->intern(env, damage_repaint ? "t" : "nil"),
+        env->intern(env, ":repaint-count"), env->make_integer(env, repaint_count),
         env->intern(env, ":opacity-mode"), env->intern(env, "binary")
     };
     return env->funcall(env, env->intern(env, "list"),

@@ -73,7 +73,7 @@ or coordinate systems. Use `M-x quiver-lsp-mode-diagnostics` to check eligibilit
 ### Native renderer (optional)
 
 On macOS, install the Xcode command-line tools. On Debian/Ubuntu Linux,
-install `build-essential pkg-config libcairo2-dev libxcb1-dev libxcb-shape0-dev`
+install `build-essential pkg-config libcairo2-dev libxcb1-dev libxcb-shape0-dev libxcb-damage0-dev libxcb-xfixes0-dev`
 and ensure the matching Emacs module header is available. Run
 `M-x quiver-build-native`. This starts an asynchronous compilation buffer
 using the executable of your current Emacs. It never installs tools or
