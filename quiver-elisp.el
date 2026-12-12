@@ -82,7 +82,7 @@ and symbol shorthands can change the written spelling)."
               (error nil))))))))
 
 (defun quiver-elisp--local-role-p (role symbol)
-  "Whether ROLE denotes a written local binding that Quiver supports.
+  "Return non-nil if ROLE denotes a supported written binding of SYMBOL.
 Do not imply lexical identity for dynamically scoped variable bindings."
   (or (memq role '(function macro))
       (and lexical-binding
@@ -90,7 +90,7 @@ Do not imply lexical identity for dynamically scoped variable bindings."
            (not (special-variable-p symbol)))))
 
 (defun quiver-elisp--binding-result (events position)
-  "Normalize EVENTS (ID DEF RANGE) from one analyzer invocation.
+  "Normalize EVENTS (ID DEF RANGE) for POSITION in one analyzed form.
 IDs are meaningful only within that invocation.  A written definition
 must exist, and a source token reported with conflicting IDs is omitted."
   (let ((ids-at (make-hash-table :test 'equal))
@@ -147,7 +147,7 @@ load the code being inspected.  Preserve point, narrowing and match data."
               (quiver-elisp--binding-result events position))))))))
 
 (defun quiver-elisp-provider (query deliver)
-  "Deliver a local Emacs Lisp binding for QUERY, or nil, exactly once.
+  "Call DELIVER once with a local Emacs Lisp binding for QUERY, or nil.
 This synchronous provider runs after the controller's normal debounce.
 No server is needed.  Incomplete forms and analyzer errors fail closed."
   (let ((buffer (quiver-query-buffer query)))

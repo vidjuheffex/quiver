@@ -32,7 +32,7 @@ When nil, the build script also respects the EMACS_INCLUDE environment variable.
   :group 'quiver)
 
 (defun quiver-build--emacs-executable ()
-  "Return the executable of this Emacs, not whichever emacs is on PATH."
+  "Return the executable of this Emacs, not another Emacs on PATH."
   (let ((file (expand-file-name invocation-name invocation-directory)))
     (unless (file-executable-p file)
       (user-error "Cannot find this Emacs executable: %s" file))

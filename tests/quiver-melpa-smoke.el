@@ -54,6 +54,8 @@
        (package-build-recipes-dir (expand-file-name "recipes/" tmp))
        (package-build-working-dir (expand-file-name "working/" tmp))
        (package-build-badge-data nil)
+       ;; MELPA's timestamp-style snapshot is distinct from the stable tag.
+       (package-build-snapshot-version-functions '(package-build-timestamp-version))
        (version (with-temp-buffer
                   (insert-file-contents (expand-file-name "quiver.el" root))
                   (lm-version)))
@@ -91,7 +93,8 @@
                                                     (length "quiver-"))))
                    (home (make-temp-file (expand-file-name "install-" tmp) t)))
               (unless (and archive
-                           (or (not release) (version= archive-version version)))
+                           (if release (version= archive-version version)
+                             (not (version= archive-version version))))
                 (error "Unexpected archive: %S (release %s)" archives release))
               (quiver-test--install-archive archive home archive-version)))))
     (delete-directory tmp t)))

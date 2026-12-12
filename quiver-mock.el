@@ -27,7 +27,7 @@
 (defvar-local quiver-mock--tick nil)
 
 (defun quiver-mock-provider (query deliver)
-  "Return an explicitly supplied binding from an unchanged fixture.
+  "Call DELIVER with a fixture binding for QUERY if the text is unchanged.
 This is a test double, not a Scheme parser or a textual search provider."
   (with-current-buffer (quiver-query-buffer query)
     (funcall deliver
