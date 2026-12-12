@@ -5,6 +5,14 @@
 (require 'quiver-lsp-mode)
 (require 'quiver-eglot-test)
 
+;; Declare the client's dynamic variables in this test file too.  The
+;; optional adapter deliberately does not initialize them before lsp-mode
+;; is loaded, and a no-initializer defvar only affects its own file.
+(defvar lsp-managed-mode)
+(defvar lsp--buffer-workspaces)
+(defvar lsp--virtual-buffer)
+(defvar lsp--cur-workspace)
+
 (defun quiver-test--json-hash (plist)
   (let ((object (make-hash-table :test #'equal)))
     (while plist

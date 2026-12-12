@@ -38,6 +38,7 @@
           (cons '(quiver-test-lsp-source-mode . "quiver-fixture")
                 lsp-language-id-configuration))
          (lsp-auto-configure nil)
+         (lsp-enable-snippet nil)
          (lsp-enable-file-watchers nil)
          (lsp-enable-symbol-highlighting nil)
          (lsp-enable-links nil)
