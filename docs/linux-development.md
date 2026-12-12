@@ -131,3 +131,23 @@ observed ancestor/size changes or compositor replacement. It is not a
 production event-driven renderer. Actual Emacs-frame integration,
 compositor-loss regression testing, clipping and transient restacking races
 remain open; no installed behavior changes in this prototype.
+
+### Try the native alpha integration
+
+The draft lab now has a compiled C/Cairo helper and a private Lisp adapter.
+It uses the real shared Emacs cubic geometry and independently tracks the
+root-level X11 ancestor, geometry, stacking, and compositor selection. The
+shaped child remains the default; the helper is compiled only for this lab.
+
+```sh
+QUIVER_X11_ALPHA=1 docker compose -f dev/x11/compose.yaml up --build --force-recreate -d
+```
+
+The browser desktop starts the same semantic fixture. `M-x
+quiver-renderer-diagnostics` reports `:opacity-mode alpha` when a helper has
+painted, or `binary` when the shaped child is used. Missing compositor or
+helper exit falls back to the child; no installed defaults change. The
+independent process closes its X connection on EOF or exit and never calls
+Emacs APIs. Geometry changes can retire the helper for the current binding;
+new bindings can start it again. CI runs a real Emacs GUI integration test.
+The production package and build script remain unchanged in this draft.

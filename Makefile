@@ -1,5 +1,5 @@
 EMACS ?= emacs
-.PHONY: all test byte-compile package-smoke package-lint melpa-smoke lsp-mode-test native-smoke x11-smoke x11-native-smoke svg-probe demo manual-demo routing-demo elisp-demo highlight-demo eglot-demo clean
+.PHONY: all test byte-compile package-smoke package-lint melpa-smoke lsp-mode-test native-smoke x11-smoke x11-native-smoke x11-alpha-helper x11-alpha-smoke svg-probe demo manual-demo routing-demo elisp-demo highlight-demo eglot-demo clean
 all:
 	EMACS="$(EMACS)" EMACS_INCLUDE="$(EMACS_INCLUDE)" ./build.sh
 
@@ -36,6 +36,15 @@ x11-smoke:
 x11-native-smoke: all
 	"$(EMACS)" -Q -L . -l tests/quiver-x11-native-smoke.el
 
+# Development-only compiled ARGB worker and actual Emacs integration test.
+x11-alpha-helper: quiver-x11-alpha-helper
+
+quiver-x11-alpha-helper: dev/x11/alpha-helper.c
+	$(CC) -std=c11 -O2 -Wall -Wextra $(pkg-config --cflags cairo x11 xext xrender xfixes) $< -o $@ $(pkg-config --libs cairo x11 xext xrender xfixes) -lm
+
+x11-alpha-smoke: all x11-alpha-helper
+	"$(EMACS)" -Q -L . -l dev/x11/alpha-renderer.el -l tests/quiver-x11-alpha-smoke.el
+
 # Development-only child-frame probe; no native build or package autoloads.
 svg-probe:
 	"$(EMACS)" -Q -L . -l dev/x11/svg-probe.el
@@ -60,4 +69,4 @@ eglot-demo: all
 	"$(EMACS)" -Q -L . -l quiver-eglot.el --eval '(add-hook (quote eglot-managed-mode-hook) (function quiver-eglot-setup))' examples/demo.py
 
 clean:
-	rm -f quiver-native.so quiver-native.dylib quiver-x11.so *.elc
+	rm -f quiver-native.so quiver-native.dylib quiver-x11.so quiver-x11-alpha-helper *.elc
