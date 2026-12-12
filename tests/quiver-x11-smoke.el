@@ -2,7 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (require 'quiver)
 
-(condition-case err
+(defun quiver-test--x11-smoke ()
+  (condition-case err
     (progn
       (unless (and (display-graphic-p) (eq window-system 'x))
         (error "Expected a real X11 Emacs GUI, got %S" window-system))
@@ -54,4 +55,6 @@
   (error
    (princ (format "X11 smoke test failed: %S\n" err) #'external-debugging-output)
    (kill-emacs 1)))
-(kill-emacs 0)
+(kill-emacs 0))
+
+(run-at-time 0.5 nil #'quiver-test--x11-smoke)

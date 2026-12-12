@@ -1,5 +1,5 @@
 EMACS ?= emacs
-.PHONY: all test byte-compile package-smoke package-lint melpa-smoke lsp-mode-test native-smoke x11-smoke demo manual-demo routing-demo elisp-demo highlight-demo eglot-demo clean
+.PHONY: all test byte-compile package-smoke package-lint melpa-smoke lsp-mode-test native-smoke x11-smoke svg-probe demo manual-demo routing-demo elisp-demo highlight-demo eglot-demo clean
 all:
 	EMACS="$(EMACS)" EMACS_INCLUDE="$(EMACS_INCLUDE)" ./build.sh
 
@@ -28,9 +28,13 @@ lsp-mode-test:
 native-smoke: all
 	"$(EMACS)" -Q --batch -L . --eval '(progn (require (quote cl-lib)) (module-load (expand-file-name (concat "quiver-native" module-file-suffix))) (unless (and (featurep (quote quiver-native)) (cl-every (function fboundp) (quote (quiver-native-bind quiver-native-update quiver-native-hide quiver-native-clear quiver-native-inspect)))) (error "Native module registration failed")))'
 
-# Must run in a graphical X11 Emacs (e.g. xvfb-run -a make x11-smoke).
+# Must run in a graphical X11 Emacs (e.g. bash dev/x11/run-gui.sh make x11-smoke).
 x11-smoke:
 	"$(EMACS)" -Q -L . -l tests/quiver-x11-smoke.el
+
+# Development-only child-frame probe; no native build or package autoloads.
+svg-probe:
+	"$(EMACS)" -Q -L . -l dev/x11/svg-probe.el
 
 demo: all
 	"$(EMACS)" -Q -L . -l examples/quiver-mock.el --eval '(quiver-semantic-demo)'

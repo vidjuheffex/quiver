@@ -33,7 +33,7 @@ uncomposited desktop.
 
 ```sh
 docker compose -f dev/x11/compose.yaml run --rm x11 make test
-docker compose -f dev/x11/compose.yaml run --rm x11 xvfb-run -a make x11-smoke
+docker compose -f dev/x11/compose.yaml run --rm x11 bash dev/x11/run-gui.sh make x11-smoke
 ```
 
 The first command runs the existing ERT suite. The second starts a real
@@ -70,6 +70,39 @@ The X server and compositor are independent of the host's GUI. A local agent
 that can run Docker, inspect screenshots and interact with the desktop can
 iterate on drawing and input behavior without changing the user's normal
 Emacs installation. Keep changes in a development branch.
+
+## SVG child-frame probe
+
+In the running desktop, use a separate Emacs process to test the stock
+SVG/child-frame APIs without enabling an experimental installed renderer:
+
+```sh
+docker compose -f dev/x11/compose.yaml restart x11
+docker compose -f dev/x11/compose.yaml exec x11 make svg-probe
+```
+
+The fixture displays ordinary parent text and a real routed Quiver arrow
+in a transparent, non-focusable child frame. F8 toggles the surface and
+F9 reports the selected frame, focus, mouse position and parent point.
+Check that the text underneath the overlay remains visible, the arrow
+is present and aligned, and clicks on beta work exactly as when hidden.
+A non-focusable frame is not necessarily a click-through surface.
+
+For an automated comparison in a separate disposable X11 display:
+
+```sh
+docker compose -f dev/x11/compose.yaml run --rm \
+  -e QUIVER_COMPOSITOR=1 -e QUIVER_PROBE_OUTPUT=/tmp/probe \
+  x11 bash dev/x11/run-gui.sh make svg-probe
+```
+
+The probe tests physical clicks in an unobstructed baseline and after
+showing the child frame. It reports whether the parent token was hit
+and saves before/overlay/after screenshots. A baseline failure is a
+test error; a blocked overlay click is a measured negative result, not
+a CI failure. Inspect screenshots separately for visual transparency and
+arrow placement. CI publishes these as a downloadable artifact. No
+production backend is registered, and no native renderer is built.
 
 ## Next backend work
 

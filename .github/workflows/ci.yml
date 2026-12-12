@@ -113,4 +113,20 @@ jobs:
       - name: Run ERT in the Linux image
         run: docker run --rm -v "$PWD:/checkout:ro" quiver-x11-ci make test
       - name: Exercise real X11 glyph geometry and renderer dispatch
-        run: docker run --rm -v "$PWD:/checkout:ro" quiver-x11-ci xvfb-run -a make x11-smoke
+        run: docker run --init --rm -v "$PWD:/checkout:ro" quiver-x11-ci bash dev/x11/run-gui.sh make x11-smoke
+
+      - name: Probe stock SVG child frame with compositor
+        run: |
+          mkdir -p "$RUNNER_TEMP/quiver-svg-probe"
+          chmod 777 "$RUNNER_TEMP/quiver-svg-probe"
+          docker run --init --rm -e QUIVER_COMPOSITOR=1 -e QUIVER_PROBE_OUTPUT=/output \
+            -v "$PWD:/checkout:ro" -v "$RUNNER_TEMP/quiver-svg-probe:/output" \
+            quiver-x11-ci bash dev/x11/run-gui.sh make svg-probe
+          cat "$RUNNER_TEMP/quiver-svg-probe/result.txt"
+      - name: Save SVG probe evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: svg-child-frame-evidence
+          path: ${{ runner.temp }}/quiver-svg-probe/
+          if-no-files-found: ignore
