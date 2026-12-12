@@ -111,3 +111,23 @@ ancestor, frame movement, resizing, restacking, unmap/destruction, compositor
 loss and blocked Emacs event loops before it can safely replace the existing
 child-window renderer. The native shaped child remains unchanged and is the
 non-composited fallback. Do not distribute this probe with the package.
+
+### Independent lifetime tracking
+
+The companion `dev/x11/alpha-tracker.py` starts a separate X11 connection
+and process, using a synthetic nested owner reparented by Openbox. It
+verifies automatic movement and stacking, occlusion beneath an unrelated
+window, and destruction of its surface after resize, unmap, owner destruction,
+or controller EOF, without receiving any subsequent editor updates.
+
+```sh
+docker compose -f dev/x11/compose.yaml run --rm \
+  -e QUIVER_COMPOSITOR=1 x11 bash dev/x11/run-gui.sh \
+  python3 dev/x11/alpha-tracker.py --output /tmp/quiver-alpha-lifecycle
+```
+
+The worker polls at 25 ms for this test only, and retires its surface on
+observed ancestor/size changes or compositor replacement. It is not a
+production event-driven renderer. Actual Emacs-frame integration,
+compositor-loss regression testing, clipping and transient restacking races
+remain open; no installed behavior changes in this prototype.
