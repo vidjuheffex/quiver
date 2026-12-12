@@ -90,3 +90,24 @@ splits, focus and font scaling on multiple Linux desktops. Investigate
 smooth alpha blending without compromising native stacking and input.
 PGTK/Wayland needs a separate Wayland compositor and backend; Windows needs
 a Windows GUI environment. Neither is implemented by this X11 backend.
+
+## Smooth ARGB surface prototype (development only)
+
+A separate root-level ARGB sibling can be composited independently of the
+editor's native child hierarchy. The probe tests 65% opacity, antialiased
+edges against the actual underlying pixels, clicks on the painted stroke,
+stacking beneath an unrelated window, explicit repositioning and removal.
+
+```sh
+docker compose -f dev/x11/compose.yaml build
+docker compose -f dev/x11/compose.yaml run --rm \
+  -e QUIVER_COMPOSITOR=1 x11 bash dev/x11/run-gui.sh \
+  python3 dev/x11/alpha-probe.py --output /tmp/quiver-alpha
+```
+
+This probe uses a synthetic owner on an isolated Xvfb display. It is not an
+Emacs backend. A production sibling surface must track the real window-manager
+ancestor, frame movement, resizing, restacking, unmap/destruction, compositor
+loss and blocked Emacs event loops before it can safely replace the existing
+child-window renderer. The native shaped child remains unchanged and is the
+non-composited fallback. Do not distribute this probe with the package.

@@ -128,6 +128,13 @@ jobs:
           docker run --init --rm -e QUIVER_COMPOSITOR=1 -e QUIVER_PROBE_OUTPUT=/output \
             -v "$PWD:/checkout:ro" -v "$RUNNER_TEMP/quiver-x11/composited:/output" \
             quiver-x11-ci bash dev/x11/run-gui.sh make x11-native-smoke
+      - name: Validate independent ARGB surface
+        run: |
+          mkdir -p "$RUNNER_TEMP/quiver-x11/argb"
+          chmod 777 "$RUNNER_TEMP/quiver-x11/argb"
+          docker run --init --rm -e QUIVER_COMPOSITOR=1 \
+            -v "$PWD:/checkout:ro" -v "$RUNNER_TEMP/quiver-x11/argb:/output" \
+            quiver-x11-ci bash dev/x11/run-gui.sh python3 dev/x11/alpha-probe.py --output /output
       - name: Save native X11 evidence
         if: always()
         uses: actions/upload-artifact@v7.0.2
