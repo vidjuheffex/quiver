@@ -11,6 +11,10 @@ The macOS renderer draws transparent CoreAnimation vector paths without modifyin
 | Emacs Lisp | Emacs 31+ (built-in elisp-scope, no language server) |
 | Custom providers and manual drawing | Emacs 30.1+ |
 
+![Quiver showing semantic binding arrows in a Scheme buffer](docs/quiver-demo.gif)
+
+*Quiver in action with Eglot and the Ocotillo Scheme language server.*
+
 **Graphical arrows currently require the macOS NS port of Emacs.** Other platforms and terminal frames use highlights.
 
 ## Requirements
