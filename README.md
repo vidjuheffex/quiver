@@ -287,7 +287,7 @@ Both LSP adapters share `quiver-lsp.el`: capability-based request selection, ref
 
 ## Status and limitations
 
-Quiver 0.1.0 is the first public release candidate. The macOS renderer, semantic demos, Python/Eglot integration and Emacs 31 Lisp provider have been exercised in a desktop Emacs session. The source includes 99 ERT tests (real Lisp scope tests are skipped without elisp-scope), plus a real lsp-mode stdio integration test. See GitHub Actions for current automated test and build results.
+Quiver 0.1.0 is the first public release candidate. The macOS renderer, semantic demos, Python/Eglot integration and Emacs 31 Lisp provider have been exercised in a desktop Emacs session. The source includes 103 ERT tests (real Lisp scope tests are skipped without elisp-scope), plus a real lsp-mode stdio integration test. See GitHub Actions for current automated test and build results.
 
 - One active editor window across the session; no simultaneous or cross-file arrows. Automatic point or hover annotations follow the selected ordinary window, clear on known graphical focus loss or minibuffer activation, and resume when an eligible window is selected again. Manual drawings stay pinned to their target window until cleared or that window stops displaying its buffer.
 - Visible, single-row endpoints and adaptive Bézier routing; unrelated glyphs are not obstacles.
@@ -300,6 +300,10 @@ Quiver 0.1.0 is the first public release candidate. The macOS renderer, semantic
 For GUI lifecycle testing, open the same source buffer in two splits, switch between them, replace one split with a different buffer, and delete a split while a semantic request is pending. Switch between two GUI frames, focus another application, enter and leave the minibuffer, and close the frame showing arrows. Old arrows and highlights should disappear; the active eligible window should acquire fresh annotations. Batch tests cover the controller transitions and mocked focus notifications, not actual native focus events.
 
 See the implementation for the renderer, controller, provider and native module contracts. Quiver is language-agnostic when using either LSP adapter: the accuracy of arrows depends on the server's definition and occurrence responses.
+
+## Linux renderer development
+
+The graphical renderer contract is in `quiver-renderer.el`; the existing NS adapter retains the same native module ABI. There is no graphical Linux renderer yet. See [Linux GUI development](docs/linux-development.md) for the isolated Docker desktop and X11 geometry test.
 
 ## Package development
 
