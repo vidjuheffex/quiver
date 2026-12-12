@@ -1,5 +1,5 @@
 EMACS ?= emacs
-.PHONY: all test byte-compile package-smoke package-lint melpa-smoke lsp-mode-test native-smoke x11-smoke svg-probe demo manual-demo routing-demo elisp-demo highlight-demo eglot-demo clean
+.PHONY: all test byte-compile package-smoke package-lint melpa-smoke lsp-mode-test native-smoke x11-smoke x11-native-smoke svg-probe demo manual-demo routing-demo elisp-demo highlight-demo eglot-demo clean
 all:
 	EMACS="$(EMACS)" EMACS_INCLUDE="$(EMACS_INCLUDE)" ./build.sh
 
@@ -32,6 +32,10 @@ native-smoke: all
 x11-smoke:
 	"$(EMACS)" -Q -L . -l tests/quiver-x11-smoke.el
 
+# Real shaped window, physical X pointer input, and screenshot evidence.
+x11-native-smoke: all
+	"$(EMACS)" -Q -L . -l tests/quiver-x11-native-smoke.el
+
 # Development-only child-frame probe; no native build or package autoloads.
 svg-probe:
 	"$(EMACS)" -Q -L . -l dev/x11/svg-probe.el
@@ -56,4 +60,4 @@ eglot-demo: all
 	"$(EMACS)" -Q -L . -l quiver-eglot.el --eval '(add-hook (quote eglot-managed-mode-hook) (function quiver-eglot-setup))' examples/demo.py
 
 clean:
-	rm -f quiver-native.so quiver-native.dylib *.elc
+	rm -f quiver-native.so quiver-native.dylib quiver-x11.so *.elc

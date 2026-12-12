@@ -15,15 +15,15 @@ The macOS renderer draws transparent CoreAnimation vector paths without modifyin
 
 *Quiver in action with Eglot and the Ocotillo Scheme language server.*
 
-**Graphical arrows currently require the macOS NS port of Emacs.** Other platforms and terminal frames use highlights.
+**Graphical arrows are available on macOS NS Emacs and Linux X11 Emacs with their optional native modules.** Wayland/PGTK, Windows and terminal frames use highlights.
 
 ## Requirements
 
 - GNU Emacs 30.1 or later. Native Lisp scope analysis requires Emacs 31 or later.
-- For graphical arrows: the macOS NS port of Emacs, dynamic-module support, the Xcode command-line tools and a matching `emacs-module.h` header.
+- For graphical arrows: dynamic-module support and a matching `emacs-module.h` header. On macOS use NS Emacs and the Xcode command-line tools; on Linux use X11 Emacs and the Cairo/XCB/Shape development packages.
 - For automatic annotations: one of the semantic providers listed above.
 
-Native rendering is optional; the Lisp package and highlighting fallback do not require an Apple SDK. Other graphical backends are not implemented yet.
+Native rendering is optional; the Lisp package and highlighting fallback do not require native build tools. The X11 renderer uses a shaped, click-through child window with binary stroke coverage instead of per-pixel translucency.
 
 ## Installation
 
@@ -32,7 +32,7 @@ Native rendering is optional; the Lisp package and highlighting fallback do not 
 ```elisp
 (use-package quiver
   :straight (:host github :repo "vidjuheffex/quiver"
-             :files (:defaults "build.sh" ("native" "native/quiver.m")))
+             :files (:defaults "build.sh" ("native" "native/quiver.m" "native/quiver-x11.c")))
   :commands (quiver-build-native quiver-eglot-enable)
   :hook ((eglot-managed-mode . quiver-eglot-setup)
          (emacs-lisp-mode . quiver-elisp-setup)))
@@ -72,7 +72,9 @@ or coordinate systems. Use `M-x quiver-lsp-mode-diagnostics` to check eligibilit
 
 ### Native renderer (optional)
 
-On macOS, install the Xcode command-line tools and run
+On macOS, install the Xcode command-line tools. On Debian/Ubuntu Linux,
+install `build-essential pkg-config libcairo2-dev libxcb1-dev libxcb-shape0-dev`
+and ensure the matching Emacs module header is available. Run
 `M-x quiver-build-native`. This starts an asynchronous compilation buffer
 using the executable of your current Emacs. It never installs tools or
 downloads dependencies. If the matching header cannot be found, set
@@ -81,7 +83,7 @@ downloads dependencies. If the matching header cannot be found, set
 After a successful first build, `M-x quiver-refresh` retries the renderer.
 If an older native module was already loaded, restart Emacs. Package upgrades
 or straight rebuilds may remove the compiled module; run the command again.
-On other platforms, the Lisp package and highlighting work without a build.
+On unsupported window systems or without a built module, the Lisp package and highlighting still work.
 No compiler is invoked automatically on installation, startup or Eglot activation.
 
 ### Manual checkout
@@ -295,7 +297,7 @@ Quiver 0.1.0 is the first public release candidate. The macOS renderer, semantic
 - Eglot's existing highlighting is unchanged, so it can issue redundant document-highlight requests. Emacs 30's Eglot piggybacks highlighting on hover, while 31 has a separate ElDoc function. Neither inspected version offers a shared snapshot-identified result; Quiver deliberately avoids intercepting those private request paths.
 - Stale replies are discarded. Eglot cancellation is logical only; lsp-mode requests additionally use cancellation tokens.
 - lsp-mode currently requires version 10's position codecs and one ordinary workspace. It honors explicit UTF-8/16/32 and the protocol's UTF-16 default for Quiver queries, without changing the client's own settings or document synchronization. If a client sends incorrect incremental updates, Quiver cannot repair them.
-- Linux and Windows have highlighting fallback only.
+- Linux X11 uses Cairo stroke coverage and an empty X Shape input region. Strokes are solid at nonzero opacity; the edge mask is binary, unlike macOS antialiasing. X Shape 1.1 and TrueColor are required. Linux PGTK/Wayland and Windows have highlighting fallback only.
 
 For GUI lifecycle testing, open the same source buffer in two splits, switch between them, replace one split with a different buffer, and delete a split while a semantic request is pending. Switch between two GUI frames, focus another application, enter and leave the minibuffer, and close the frame showing arrows. Old arrows and highlights should disappear; the active eligible window should acquire fresh annotations. Batch tests cover the controller transitions and mocked focus notifications, not actual native focus events.
 
@@ -303,7 +305,7 @@ See the implementation for the renderer, controller, provider and native module 
 
 ## Linux renderer development
 
-The graphical renderer contract is in `quiver-renderer.el`; the existing NS adapter retains the same native module ABI. There is no graphical Linux renderer yet. See [Linux GUI development](docs/linux-development.md) for the isolated Docker desktop and X11 geometry test.
+The graphical renderer contract is in `quiver-renderer.el`; the existing NS adapter retains the same native module ABI. The Linux X11 adapter binds by native window ID and uses a separate checked XCB connection. See [Linux GUI development](docs/linux-development.md) for the isolated Docker desktop and graphical tests.
 
 ## Package development
 

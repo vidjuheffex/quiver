@@ -7,8 +7,8 @@
     (progn
       (unless (and (display-graphic-p) (eq window-system 'x))
         (error "Expected a real X11 Emacs GUI, got %S" window-system))
-      (when (quiver--renderer-for-system 'x)
-        (error "This baseline expects no installed graphical X11 renderer"))
+      (when (featurep 'quiver-x11-native)
+        (error "Geometry-only smoke test must not load a native renderer"))
       (switch-to-buffer (get-buffer-create "*quiver-x11-smoke*"))
       (delete-other-windows)
       (erase-buffer)

@@ -31,6 +31,12 @@
 (declare-function quiver-native-clear "quiver-native" ())
 (declare-function quiver-native-inspect "quiver-native" ())
 
+(declare-function quiver-x11-bind "quiver-x11-native" (display id))
+(declare-function quiver-x11-update "quiver-x11-native" (clip curves style flip-y))
+(declare-function quiver-x11-hide "quiver-x11-native" ())
+(declare-function quiver-x11-clear "quiver-x11-native" ())
+(declare-function quiver-x11-inspect "quiver-x11-native" ())
+
 (cl-defstruct (quiver--renderer (:constructor quiver--renderer-create))
   "Platform drawing operations, called on the Emacs main thread.
 LOAD (FRAME DIRECTORY) prepares a backend without replacing a session.
@@ -89,10 +95,46 @@ its original title.  The module keeps only a weak reference to the native view."
    :inspect (lambda () (quiver-native-inspect)))
   "Adapter for the existing CoreAnimation module ABI.")
 
-(defvar quiver--renderers (list (cons 'ns quiver--ns-renderer))
+(defun quiver--x11-load (frame directory)
+  "Load the Linux X11 renderer from DIRECTORY for FRAME."
+  (unless (and (eq system-type 'gnu/linux) (eq (window-system frame) 'x))
+    (user-error "Quiver X11 arrows require an X11 build of Linux Emacs"))
+  (unless (featurep 'quiver-x11-native)
+    (unless (and (fboundp 'module-load) module-file-suffix)
+      (user-error "This Emacs lacks dynamic module support"))
+    (let ((file (expand-file-name (concat "quiver-x11" module-file-suffix)
+                                  directory)))
+      (unless (file-exists-p file)
+        (user-error "X11 module not built: run M-x quiver-build-native"))
+      (module-load file)))
+  (unless (cl-every #'fboundp '(quiver-x11-bind quiver-x11-update
+                              quiver-x11-hide quiver-x11-clear quiver-x11-inspect))
+    (user-error "Old X11 module loaded: rebuild and restart Emacs")))
+
+(defun quiver--x11-bind (frame)
+  "Attach to FRAME's actual inner X window on its own display."
+  (let* ((value (frame-parameter frame 'window-id))
+         (id (cond ((integerp value) value)
+                   ((and (stringp value) (string-match-p "\\`[0-9]+\\'" value))
+                    (string-to-number value))))
+         (display (or (frame-parameter frame 'display) (terminal-name frame))))
+    (unless (and id (> id 0) (stringp display))
+      (user-error "Quiver X11: missing frame window identity"))
+    (quiver-x11-bind display id)))
+
+(defconst quiver--x11-renderer
+  (quiver--renderer-create
+   :name 'x11 :load #'quiver--x11-load :bind #'quiver--x11-bind
+   :update (lambda (&rest args) (apply #'quiver-x11-update args))
+   :hide (lambda () (quiver-x11-hide))
+   :clear (lambda () (quiver-x11-clear))
+   :inspect (lambda () (quiver-x11-inspect)))
+  "Linux X11 shaped Cairo surface adapter.")
+
+(defvar quiver--renderers (list (cons 'ns quiver--ns-renderer)
+                              (cons 'x quiver--x11-renderer))
   "Private mapping from window-system symbols to graphical renderers.
-Experimental backends may register a renderer in a development checkout.
-Only the NS backend is supported by the installed package today.")
+Backends validate their platform and optional module when loaded.")
 
 (defun quiver--renderer-for-system (system)
   "Return the renderer registered for window SYSTEM, or nil."

@@ -283,7 +283,7 @@
 
 (ert-deftest quiver-renderer-selects-only-registered-window-systems ()
   (should (eq quiver--ns-renderer (quiver--renderer-for-system 'ns)))
-  (should-not (quiver--renderer-for-system 'x))
+  (should (eq quiver--x11-renderer (quiver--renderer-for-system 'x)))
   (should-not (quiver--renderer-for-system 'pgtk))
   (should-not (quiver--renderer-for-system 'w32))
   (should-not (quiver--renderer-for-system nil)))

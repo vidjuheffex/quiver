@@ -16,6 +16,10 @@ if [[ "$1" != desktop ]]; then
     exec "$@"
 fi
 
+# Explicit development-only build; normal installed Quiver never compiles
+# on startup. Stop on a build failure instead of silently showing highlights.
+make all
+
 pids=()
 cleanup() {
     if ((${#pids[@]})); then kill "${pids[@]}" 2>/dev/null || true; fi
