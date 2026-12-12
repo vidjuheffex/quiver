@@ -12,7 +12,7 @@
        (files (mapcar (lambda (name) (expand-file-name name root))
                       '("quiver.el" "quiver-mode.el" "quiver-build.el"
                         "quiver-eglot.el" "quiver-elisp.el" "quiver-lsp.el"
-                        "quiver-lsp-mode.el" "quiver-mock.el")))
+                        "quiver-lsp-mode.el")))
        (errors 0) (warnings 0))
   (dolist (file files)
     (with-temp-buffer

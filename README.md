@@ -103,7 +103,7 @@ For an already-managed buffer, run `M-x quiver-eglot-enable`. Move point to a de
 
 ## Try it
 
-After installing, run `M-x quiver-semantic-demo` to see nested bindings in a self-contained fixture. On Emacs 31, `M-x quiver-elisp-demo` opens a real, editable Lisp example. For your own code, start your existing LSP client or open an Emacs Lisp buffer with the corresponding hook configured. Set `quiver-activation` to `both` if you want arrows on mouse hover as well as point.
+After installing, start your existing LSP client or open an Emacs Lisp buffer with the corresponding hook configured. Move point onto a local binding to show its connections. For self-contained demonstrations, clone the repository and use the Makefile targets below; development demo commands are intentionally not installed. Set `quiver-activation` to `both` if you want arrows on mouse hover as well as point.
 
 ## Demos and tests
 
@@ -111,10 +111,11 @@ After installing, run `M-x quiver-semantic-demo` to see nested bindings in a sel
 make test
 make byte-compile
 make demo
+make elisp-demo
 make eglot-demo
 ```
 
-`make demo` opens a read-only Scheme fixture containing two separate bindings with the same name. Move point among the occurrences; only the corresponding binding is connected. `make manual-demo` opens the original editable renderer demonstration. `make highlight-demo` runs the semantic fixture without a native module, including on non-macOS builds.
+Development demonstrations live in `examples/` and are not distributed in MELPA or straight.el packages. They are not autoloaded by package-vc. `make demo` opens a read-only Scheme fixture containing two separate bindings with the same name. Move point among the occurrences; only the corresponding binding is connected. `make manual-demo` opens the original editable renderer demonstration. `make highlight-demo` runs the semantic fixture without a native module, including on non-macOS builds.
 
 `make eglot-demo` opens an editable Python fixture. Run `M-x eglot` in that buffer with an installed Python language server. If necessary, install one using `uv tool install python-lsp-server` and ensure `pylsp` is on your PATH. The demo uses the server you have installed; Quiver does not install or start a separate client.
 
@@ -189,7 +190,7 @@ The native renderer scales the open arrowhead with stroke width and limits
 it to the available terminal segment and endpoint separation. Its calling
 convention is unchanged; rebuild the native module for the improved heads.
 
-Try `make routing-demo` (or `M-x quiver-routing-demo`) for a dense binding
+Try `make routing-demo` from a source checkout for a dense binding
 fixture without a language server. Compare `adaptive` and `classic` by
 setting `quiver-routing` and running `M-x quiver-refresh`. Resize the
 window or change the arrow limit to exercise compact lanes.
@@ -213,7 +214,7 @@ provider requests and last accepted request latency in milliseconds, plus
 process-wide native update and no-op counts. Native rendering still
 computes geometry, but avoids rebuilding paths or touching layers when
 curves, style, attachment and backing scale are unchanged. Rebuild the
-native module and restart Emacs to get the native optimization. `M-x quiver-mode-diagnostics`, `M-x quiver-eglot-diagnostics`, and `M-x eglot-events-buffer` help diagnose rendering, normalization and server traffic.
+native module and restart Emacs to get the native optimization. `M-x quiver-mode-diagnostics`, `M-x quiver-renderer-diagnostics`, `M-x quiver-eglot-diagnostics`, and `M-x eglot-events-buffer` help diagnose rendering, normalization and server traffic.
 
 ## Emacs Lisp without a language server
 
@@ -242,7 +243,7 @@ hover behavior work normally. Run `M-x quiver-refresh` after changing
 analyzer settings. Existing providers are not replaced by the setup hook;
 if you explicitly want Eglot instead, disable the Lisp provider first.
 
-Try `M-x quiver-elisp-demo` (or `make elisp-demo`) on Emacs 31 for an
+Try `make elisp-demo` from a source checkout on Emacs 31 for an
 editable fixture using the real analyzer, not a mock. Put point on either
 `result` binding and observe the separate lexical groups.
 

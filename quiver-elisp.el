@@ -202,34 +202,5 @@ On older Emacs versions or with another provider, do nothing."
              (quiver-elisp-available-p))
     (quiver-elisp-enable)))
 
-;;;###autoload
-(defun quiver-elisp-demo ()
-  "Show real local scope analysis in an editable Lisp buffer."
-  (interactive)
-  (unless (quiver-elisp-available-p)
-    (user-error "This demo requires elisp-scope (Emacs 31 or newer)"))
-  (let ((buffer (generate-new-buffer "*quiver-elisp-demo*")))
-    (switch-to-buffer buffer)
-    (emacs-lisp-mode)
-    (setq-local lexical-binding t)
-    (insert ";; -*- lexical-binding: t; -*-\n"
-            ";; Move point or hover over value, result, or adjust.\n"
-            ";; The inner result is independent of the outer binding.\n\n"
-            "(defun quiver-example (value)\n"
-            "  (let* ((result (* value 2))\n"
-            "         (adjust (lambda (delta) (+ result delta))))\n"
-            "    (list result\n"
-            "          (funcall adjust value)\n"
-            "          (let ((result 10))\n"
-            "            (setq result (+ result 1))\n"
-            "            result)\n"
-            "          result)))\n")
-    (goto-char (point-min))
-    (search-forward "(result ")
-    (backward-char 4)
-    (set-buffer-modified-p nil)
-    (setq buffer-undo-list nil)
-    (quiver-elisp-enable)))
-
 (provide 'quiver-elisp)
 ;;; quiver-elisp.el ends here

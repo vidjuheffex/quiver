@@ -659,29 +659,9 @@ Returns the session; `quiver-clear' releases it."
                       (list (quiver--make-range range (current-buffer))))))
       (quiver--queue))))
 
-(defun quiver-demo-refresh ()
-  "Force a redraw of the active session."
-  (interactive)
-  (when (timerp quiver--timer) (cancel-timer quiver--timer))
-  (quiver--refresh))
-
-(defun quiver-demo-flip-y ()
-  "Toggle the native path orientation for troubleshooting."
-  (interactive)
-  (setq quiver-flip-y (not quiver-flip-y))
-  (quiver-demo-refresh)
-  (message "quiver-flip-y = %s" quiver-flip-y))
-
-(defun quiver-demo-calibrate ()
-  "Toggle a fixed-coordinate curve independent of text geometry."
-  (interactive)
-  (unless quiver--session (user-error "No active arrow session"))
-  (setf (quiver--session-calibration quiver--session)
-        (not (quiver--session-calibration quiver--session)))
-  (quiver-demo-refresh))
-
-(defun quiver-demo-diagnostics ()
-  "Report Lisp and native rendering geometry in *Messages*."
+;;;###autoload
+(defun quiver-renderer-diagnostics ()
+  "Report the active renderer's Lisp and native geometry in *Messages*."
   (interactive)
   (let ((session quiver--session))
     (unless session (user-error "No active arrow session"))
@@ -694,51 +674,11 @@ Returns the session; `quiver-clear' releases it."
       (message "%s" info)
       info)))
 
-;;;###autoload
-(defun quiver-demo ()
-  "Open a disposable Scheme frame and draw two manually supplied arrows."
-  (interactive)
-  (require 'scheme)
-  (quiver--load-native (selected-frame))
-  (let ((buffer (generate-new-buffer "*quiver-demo*"))
-        (frame nil) (ranges nil) (ok nil))
-    (unwind-protect
-        (progn
-          (with-current-buffer buffer
-            (scheme-mode)
-            (insert ";; Native binding arrows — edit, click, select, scroll.\n\n"
-                    "(define (calculate x)\n"
-                    "  (let ((result (* x 2)))\n"
-                    "    (+ result result)))\n\n"
-                    ";; Scroll down to hide the arrows, back up to restore them.\n")
-            (dotimes (i 70) (insert (format ";; Scroll test %02d\n" (1+ i))))
-            (goto-char (point-min))
-            (setq ranges (cl-loop repeat 3 do (search-forward "result")
-                                  collect (cons (- (point) 6) (point))))
-            (goto-char (point-min))
-            (set-buffer-modified-p nil)
-            (setq buffer-undo-list nil))
-          (setq frame (make-frame '((width . 85) (height . 28)
-                                    (tool-bar-lines . 0) (tab-bar-lines . 0))))
-          (let ((window (frame-selected-window frame)))
-            (set-window-buffer window buffer)
-            (set-window-point window (with-current-buffer buffer (point-min)))
-            (set-window-start window (with-current-buffer buffer (point-min)))
-            (select-frame-set-input-focus frame)
-            (quiver-draw window (car ranges) (cdr ranges)))
-          (setq ok t))
-      (unless ok
-        (when (frame-live-p frame) (delete-frame frame))
-        (when (buffer-live-p buffer) (kill-buffer buffer))))))
-
 (autoload 'quiver-build-native "quiver-build" nil t)
 (autoload 'quiver-mode "quiver-mode" nil t)
-(autoload 'quiver-semantic-demo "quiver-mock" nil t)
-(autoload 'quiver-routing-demo "quiver-mock" nil t)
 (autoload 'quiver-elisp-enable "quiver-elisp" nil t)
 (autoload 'quiver-elisp-disable "quiver-elisp" nil t)
 (autoload 'quiver-elisp-setup "quiver-elisp" nil nil)
-(autoload 'quiver-elisp-demo "quiver-elisp" nil t)
 
 (autoload 'quiver-lsp-mode-setup "quiver-lsp-mode" nil nil)
 (autoload 'quiver-lsp-mode-enable "quiver-lsp-mode" nil t)

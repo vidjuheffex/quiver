@@ -38,7 +38,6 @@ This is a test double, not a Scheme parser or a textual search provider."
                            quiver-mock--bindings))))
   nil)
 
-;;;###autoload
 (defun quiver-semantic-demo ()
   "Demonstrate semantic selection using two independent fixture bindings."
   (interactive)
@@ -78,7 +77,6 @@ This is a test double, not a Scheme parser or a textual search provider."
     (backward-char 3)
     (quiver-mode 1)))
 
-;;;###autoload
 (defun quiver-routing-demo ()
   "Open a deterministic dense-binding fixture for comparing arrow routing.
 No language server or evaluation of the Scheme source is required."

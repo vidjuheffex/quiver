@@ -36,9 +36,17 @@
                      (file-exists-p (expand-file-name "LICENSE" quiver--directory))
                      (not (file-exists-p (expand-file-name "tests" quiver--directory)))
                      (not (file-exists-p (expand-file-name "README.md" quiver--directory)))
+                     (not (file-exists-p (expand-file-name "examples" quiver--directory)))
+                     (not (locate-library "quiver-mock"))
+                     (not (locate-library "quiver-demos"))
                      (not (featurep 'quiver-native))
                      (not (featurep 'lsp-mode)))
               (error "Invalid package contents, version or dependencies"))
+            (dolist (command '(quiver-demo quiver-demo-refresh quiver-demo-flip-y
+                                quiver-demo-calibrate quiver-demo-diagnostics
+                                quiver-semantic-demo quiver-routing-demo quiver-elisp-demo))
+               (when (commandp command)
+                 (error "Unexpected developer-only command: %S" command)))
             (message "Fresh archive installation passed"))))
     (with-temp-buffer
       (let ((status
