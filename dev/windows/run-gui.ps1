@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+param(
+    [Parameter(Mandatory=$true)][string]$OutputDirectory,
+    [string]$EmacsExe
+)
+$ErrorActionPreference = 'Stop'
+$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
+Set-Location (Join-Path $PSScriptRoot '../..')
+Write-Host "Windows session $((Get-Process -Id $PID).SessionId)"
+# The official GNU Windows binary distribution, pinned to its published
+# SHA256. No patched Emacs executable and no runtime package install.
+if (-not $EmacsExe) {
+    $archive = Join-Path $env:TEMP 'quiver-emacs-30.2.zip'
+    $install = Join-Path $env:TEMP 'quiver-emacs-30.2'
+    $url = 'https://gnu.cs.utah.edu/emacs/windows/emacs-30/emacs-30.2.zip'
+    Invoke-WebRequest -Uri $url -OutFile $archive
+    $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+    if ($hash -ne '414d3a1a21147af257ebd98bdd15976fdcb5ed0563f6de89f76d4a4b5dad9c72') {
+        throw "Emacs archive checksum mismatch: $hash"
+    }
+    Expand-Archive -Path $archive -DestinationPath $install -Force
+    $EmacsExe = (Get-ChildItem $install -Filter emacs.exe -Recurse |
+                 Where-Object { $_.Directory.Name -eq 'bin' } |
+                 Select-Object -First 1).FullName
+}
+$EmacsExe = (Resolve-Path $EmacsExe).Path
+Write-Host "Native Emacs executable: $EmacsExe"
+$vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vs) { throw 'Visual C++ build tools are required' }
+$vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
+$source = (Resolve-Path 'dev/windows/overlay-probe.cpp').Path
+# Build outside the checkout; keep compiler and test logs in artifacts.
+$helper = Join-Path $env:TEMP 'quiver-win32-probe.exe'
+$obj = Join-Path $env:TEMP 'quiver-win32-probe.obj'
+$build = Join-Path $env:TEMP 'quiver-win32-build.cmd'
+@(
+    '@echo off',
+    "call ""$vcvars""",
+    'if errorlevel 1 exit /b 1',
+    "cl /nologo /std:c++17 /EHsc /W4 /MT /Fo""$obj"" /Fe""$helper"" ""$source"" user32.lib gdi32.lib gdiplus.lib dwmapi.lib"
+) | Set-Content -Encoding ascii $build
+& cmd.exe /d /c $build 2>&1 | Tee-Object (Join-Path $OutputDirectory 'build.log')
+if ($LASTEXITCODE -ne 0) { throw "Native compilation failed: $LASTEXITCODE" }
+& python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+if ($LASTEXITCODE -ne 0) { throw 'Pillow install failed' }
+& python dev/windows/run-probe.py $EmacsExe $helper $OutputDirectory 2>&1 |
+    Tee-Object (Join-Path $OutputDirectory 'probe.log')
+if ($LASTEXITCODE -ne 0) { throw "Win32 GUI probe failed: $LASTEXITCODE" }

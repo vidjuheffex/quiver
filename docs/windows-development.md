@@ -1,0 +1,64 @@
+# Native Windows renderer development
+
+The first step toward Windows support is a strict graphical feasibility
+probe, not an installed renderer or a change to the current release.
+Emacs 30.2 exposes its real frame HWND as the decimal string
+`(frame-parameter FRAME 'window-id)` (see the versioned
+[frame implementation](https://github.com/emacs-mirror/emacs/blob/emacs-30.2/src/frame.c)).
+Use that documented frame parameter plus the Emacs process ID; do not
+guess windows from titles or call private Emacs symbols.
+
+## Architecture
+
+The standalone C++ Win32 helper owns its own message loop. It creates a
+non-topmost, owned layered popup with WS_EX_TRANSPARENT,
+WS_EX_NOACTIVATE and WS_EX_TOOLWINDOW and composites a GDI+ antialiased
+premultiplied BGRA DIB via UpdateLayeredWindow. Microsoft's
+[layered-window documentation](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#layered-windows)
+specifies that WS_EX_TRANSPARENT passes mouse events to underlying
+windows even where alpha is nonzero. Real input and composited pixels
+are tested rather than inferring compatibility from those flags.
+
+The test explicitly requires a real 96-DPI desktop. Emacs generates
+actual window-inside geometry and a cubic using the shared Quiver routing
+functions. The helper verifies the HWND, owning PID and client bounds,
+tracks screen position while the frame remains active, hides on
+deactivation/minimization, and retires on owner loss or a geometry/DPI
+change instead of painting stale coordinates. No global topmost overlay,
+injection, subclassing, private symbol or Emacs patch.
+
+## Run
+
+From PowerShell on an interactive Windows 10/11 or Windows Server
+desktop with Visual C++ build tools and Python 3:
+
+```powershell
+./dev/windows/run-gui.ps1 -OutputDirectory "$env:TEMP/quiver-win32"
+# Or reuse an installed native Emacs 30.2:
+./dev/windows/run-gui.ps1 -OutputDirectory "$env:TEMP/quiver-win32" -EmacsExe 'C:\Emacs\bin\emacs.exe'
+```
+
+The script downloads the official GNU Emacs 30.2 Windows archive when
+needed, verifies its published SHA256, builds the helper with MSVC, and
+runs a real desktop capture/input test. The new Windows CI lane collects
+compiler logs, geometry, the premultiplied surface, and before/overlay/
+after screenshots. It requires actual foreground Emacs focus and
+physical input; a noninteractive runner must fail clearly rather than
+pass an offscreen rendering substitute.
+
+Acceptance for this first probe:
+
+- Actual Win32 frame geometry, real visible native overlay, nonzero
+  antialiased stroke coverage and correct desktop source-over blend.
+- No focus theft; baseline and overlay physical clicks land at the
+  intended buffer ranges, and a genuinely painted pixel hit-tests to
+  the underlying frame.
+- Closing the overlay removes its window and leaves the desktop
+  pixels unchanged within the existing small screenshot noise budget.
+
+Subsequent work: exercise independent tracking, occlusion, resizing,
+frame/owner destruction, recovery, 125%/150%/mixed-DPI desktops and
+multiple Windows/Emacs versions. Decide on the production transport and
+build/install packaging only after the native compositor and input
+checks pass. The normal Quiver renderer registry remains unchanged;
+Windows still uses highlights.
