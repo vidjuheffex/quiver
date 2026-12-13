@@ -47,11 +47,19 @@
   frame and minibuffer host. Separate graphical terminals and text
   terminals are not pooled. The selected-frame policy remains default.
 
+### macOS stability
+
+- Avoid module-owned autorelease pools across Emacs API calls, including
+  periodic native-state inspection and GC finalization. NS Emacs owns
+  the event-loop pool and may drain it while processing input. Native
+  state is captured as scalar values before building the Lisp result.
+
 ### Upgrading
 
 Emacs 30.1 remains the minimum version. Existing provider hooks,
 selected-frame/window defaults and NS/X11/PGTK native interfaces are
-unchanged from 0.5.x. Windows visible-frame mode requires the version 2
+unchanged from 0.5.x. On macOS rebuild and restart Emacs for the native
+stability correction. Windows visible-frame mode requires the version 2
 helper; clear active arrows and run `M-x quiver-build-native`. The old
 version 1 helper remains usable with selected-frame scope. Native
 compilation is never automatic.
