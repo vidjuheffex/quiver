@@ -69,6 +69,10 @@ cleanup() {
         for log in "$compositor_log" /tmp/quiver-xvfb.log /tmp/quiver-wayland-info.log /tmp/quiver-emacs.log; do
             if [[ -f "$log" ]]; then cp "$log" "$QUIVER_PROBE_OUTPUT/" || true; fi
         done
+        if [[ "$compositor" == kwin && "$QUIVER_WAYLAND_SCALE" == 1.5 &&
+              -f "${XDG_CONFIG_HOME:-}/kwinoutputconfig.json" ]]; then
+            cp "$XDG_CONFIG_HOME/kwinoutputconfig.json" "$QUIVER_PROBE_OUTPUT/" || true
+        fi
     fi
     for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
     for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
@@ -108,6 +112,15 @@ case "$compositor" in
         ;;
     kwin)
         dpkg-query -W kwin-wayland
+        if [[ "$QUIVER_WAYLAND_SCALE" == 1.5 ]]; then
+            # KWin 6.3 generates a workspace configuration that otherwise
+            # overwrites the nested backend's --scale. Seed its native
+            # configuration store for the one known X11-0 output.
+            # This is a fresh, private config directory, not a user profile.
+            export XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config"
+            mkdir -p "$XDG_CONFIG_HOME"
+            cp dev/wayland/kwin-fractional.json "$XDG_CONFIG_HOME/kwinoutputconfig.json"
+        fi
         env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET KWIN_COMPOSE=Q XCURSOR_THEME=breeze_cursors \
             kwin_wayland --x11-display "$DISPLAY" --socket "$WAYLAND_DISPLAY" \
             --width 1440 --height 1000 --scale "$QUIVER_WAYLAND_SCALE" --output-count 1 \
@@ -141,13 +154,8 @@ fi
 echo "Native Wayland socket ready: $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ($compositor)"
 
 if [[ "$compositor" == kwin && "$QUIVER_WAYLAND_SCALE" == 1.5 ]]; then
-    # KWin 6.3's workspace output configuration store can overwrite
-    # the nested backend's initial --scale value. Configure the actual
-    # output through KDE's Wayland output-management protocol after it
-    # starts, not with an application-side scale environment override.
-    timeout 20s env -u DISPLAY QT_QPA_PLATFORM=wayland XDG_SESSION_TYPE=wayland \
-        KSCREEN_BACKEND=KWayland KSCREEN_BACKEND_INPROCESS=1 \
-        kscreen-doctor output.X11-0.scale.1.5
+    # Verify that KWin applied the native output configuration. Neither
+    # the client nor GTK is given a scale override.
     deadline=$((SECONDS + 15))
     while ((SECONDS < deadline)); do
         if wayland_ready &&
@@ -161,7 +169,7 @@ if [[ "$compositor" == kwin && "$QUIVER_WAYLAND_SCALE" == 1.5 ]]; then
        ! grep -Eq 'logical_width: 1440, logical_height: 1000' /tmp/quiver-wayland-info.log ||
        ! grep -Eq 'x: 0, y: 0, scale: 2,' /tmp/quiver-wayland-info.log; then
         echo 'KWin did not configure the expected real 150% output' >&2
-        cat /tmp/quiver-wayland-info.log
+        cat "$compositor_log" "$XDG_CONFIG_HOME/kwinoutputconfig.json" /tmp/quiver-wayland-info.log
         exit 1
     fi
     echo 'Verified KWin logical 1440x1000, physical 2160x1500, wl_output scale 2'

@@ -140,10 +140,12 @@ stroke coverage, interior alpha blending, unchanged background outside
 a narrow resampling envelope and cleanup; integer output tests retain
 their existing exact pixel assertions.
 
-KWin's workspace may reset the initial command-line scale, so the lab
-applies 150% through `kscreen-doctor` after the Wayland socket becomes
-available and requires the reported logical dimensions and integer
-backing scale before launching Emacs.
+KWin's workspace may reset the initial command-line scale. The lab
+seeds KWin 6.3's native output configuration store in a fresh private
+XDG_CONFIG_HOME with a 150% scale for its single X11-0 output. It then
+requires the reported logical dimensions and integer backing scale
+before launching Emacs. This avoids the nested output-ID failure seen
+with kscreen-doctor and does not override GTK's scale.
 
 The mixed-DPI run moves the same fullscreen Emacs frame and live
 manual drawing session from the left monitor to the right monitor and
