@@ -72,13 +72,15 @@ static NSString *read_string(emacs_env *env, emacs_value value)
     ptrdiff_t size = 0;
     if (!env->copy_string_contents(env, value, NULL, &size) || size <= 0)
         return nil;
-    char *bytes = malloc((size_t)size);
+    ptrdiff_t capacity = size;
+    char *bytes = malloc((size_t)capacity);
     if (!bytes) {
         fail(env, "Quiver: could not allocate title bytes");
         return nil;
     }
     NSString *title = nil;
-    if (env->copy_string_contents(env, value, bytes, &size) && size > 0)
+    if (env->copy_string_contents(env, value, bytes, &size) &&
+        !pending(env) && size > 0 && size <= capacity)
         title = [[NSString alloc] initWithBytes:bytes
                                        length:(NSUInteger)(size - 1)
                                      encoding:NSUTF8StringEncoding];

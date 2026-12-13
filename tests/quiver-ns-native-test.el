@@ -44,10 +44,13 @@
                        (when (and (not inside)
                                   (eq (car items) :bound)
                                   (eq (nth 2 items) :attached))
-                         (let ((inside t))
-                           (cl-incf entered)
-                           (garbage-collect)
-                           (accept-process-output nil .001)))
+                         (setq inside t)
+                         (unwind-protect
+                             (progn
+                               (cl-incf entered)
+                               (garbage-collect)
+                               (accept-process-output nil .001))
+                           (setq inside nil)))
                        (apply original-list items))))
             (dotimes (_ 8)
               (let ((state (quiver-native-state handle)))
