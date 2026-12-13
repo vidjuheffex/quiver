@@ -159,9 +159,14 @@ closes its X connection on EOF or exit and never calls Emacs APIs.
 Geometry changes can retire the helper for the current binding.
 
 The ARGB helper uses XDamage notifications limited to intersections of its
-old/new surface bounds with mapped root siblings on actual surface changes.
-This fixes the XRender/Picom incremental repaint artifact in our test lab
-without writing to foreign windows. CI verifies real Emacs source-over
+old/new surface bounds with mapped root siblings and the affected native
+descendants of the Emacs inner window on actual surface changes. Temporary
+hide unmaps the same surface; restore reuses its identity and empty input
+shape. Clear or helper exit destroys it. The descendant notifications
+address the recurring XRender/Picom scrollbar corruption seen in spanning
+tests, without writing to foreign windows. The spanning fixture compares
+each of three hide/restore transitions, rather than treating one successful
+restore as proof that the compositor issue is resolved. CI verifies real Emacs source-over
 pixels, physical mouse input, movement, overlapping-window occlusion and
 cleanup, as well as the fallback. The synthetic Python probes are
 development tests only, not runtime dependencies.

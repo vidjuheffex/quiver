@@ -130,12 +130,20 @@ assert (expanded[2] <= sibling[0] or sibling[2] <= expanded[0]
             "Spanning fixture is not disjoint from independent drawing", expanded, sibling)
 assert changed("local/before", "local/overlay", expanded, exclude=local) <= 80, (
     "Shrinking the native clip left residual or corrupted pixels outside it")
-assert changed("hidden/before", "hidden/overlay", expanded) <= 80, (
-    "Hiding the spanning connection left residual pixels")
-assert changed("expanded/overlay", "expanded/restored", expanded) <= 80, (
-    "Restored spanning pixels differ from the original")
-for path in ("expanded/before", "expanded/overlay", "local/overlay", "hidden/overlay",
-             "expanded/restored", "expanded/after", "local/after"):
+# A single successful remap does not establish compositor correctness.
+# Keep every intermediate capture and check the original pixel tolerances
+# on three real hide/restore transitions, not a retry-until-green test.
+transitions = []
+for i in range(1, 4):
+    hidden = f"hidden/overlay-{i}"
+    restored = f"expanded/restored-{i}"
+    transitions.extend((hidden, restored))
+    assert changed("hidden/before", hidden, expanded) <= 80, (
+        "Hiding the spanning connection left residual pixels", i)
+    assert changed("expanded/overlay", restored, expanded) <= 80, (
+        "Restored spanning pixels differ from the original", i)
+for path in ("expanded/before", "expanded/overlay", "local/overlay",
+             "expanded/after", "local/after", *transitions):
     assert changed("sibling/overlay", path, sibling) <= 80, (
         "Spanning update disturbed independent sibling", path)
 print(f"X11 {out.name}: spanning pixels, clip shrink/hide/restore, real input, "
