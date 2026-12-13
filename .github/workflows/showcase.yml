@@ -1,0 +1,37 @@
+name: Quiver showcase
+on:
+  push:
+    branches: ['showcase/v0.6.0']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    name: Capture real semantic arrows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build the real graphical Emacs lab
+        run: |
+          docker build -f dev/x11/Dockerfile -t quiver-x11-showcase-base .
+          docker build -f dev/x11/showcase/Dockerfile -t quiver-x11-showcase .
+      - name: Capture and assemble presentation assets
+        run: |
+          mkdir -p "$RUNNER_TEMP/quiver-showcase"
+          chmod 777 "$RUNNER_TEMP/quiver-showcase"
+          docker run --init --rm \
+            -v "$PWD:/checkout:ro" \
+            -v "$RUNNER_TEMP/quiver-showcase:/output" \
+            quiver-x11-showcase bash dev/x11/showcase/run.sh
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: quiver-v0.6.0-showcase
+          path: ${{ runner.temp }}/quiver-showcase/
+          if-no-files-found: error
+          retention-days: 30
