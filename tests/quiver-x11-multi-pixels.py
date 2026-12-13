@@ -87,12 +87,21 @@ def changed(first, second, rect):
 for i, g in enumerate(geometries):
     validate(g, i, g["mode"], "overlay", "after-first" if i == 0 else "after",
              f"split-{i}")
+def unchanged(first, second, rect, message):
+    count = changed(first, second, rect)
+    assert count <= 80, f"{message}: {count} changed pixels"
+
+
+# Check against the original valid cyan strokes, not just successive
+# screenshots (which could both contain the same compositor corruption).
+unchanged("overlay", "before-change", a, "First stroke changed on split selection")
+unchanged("overlay", "before-change", b, "Sibling stroke changed on split selection")
 assert changed("before-change", "narrow", a) > 30, "First stroke did not change"
-assert changed("before-change", "narrow", b) <= 80, "Sibling stroke was disturbed"
-assert changed("before-change", "restored", a) <= 80, "First stroke did not restore"
-assert changed("before-change", "restored", b) <= 80, "Sibling changed during restore"
-assert changed("restored", "after-first", b) <= 80, "Sibling changed on targeted clear"
+unchanged("overlay", "narrow", b, "Sibling stroke was disturbed")
+unchanged("overlay", "restored", a, "First stroke did not restore")
+unchanged("overlay", "restored", b, "Sibling changed during restore")
+unchanged("overlay", "after-first", b, "Sibling changed on targeted clear")
 if geometries[0]["mode"] == "alpha":
     validate(geometries[0], 0, "binary", "fallback", "after-first", "fallback-first")
-    assert changed("restored", "fallback", b) <= 80, "Sibling changed on worker loss"
+    unchanged("overlay", "fallback", b, "Sibling changed on worker loss")
 print("X11 split pixel accuracy, independent redraw, fallback and cleanup passed")

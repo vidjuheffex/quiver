@@ -156,7 +156,9 @@ jobs:
             quiver-x11-ci bash dev/x11/run-gui.sh make x11-alpha-smoke
       - name: Verify simultaneous independent X11 split surfaces
         run: |
+          failed=0
           for scenario in binary binary-picom alpha fallback; do
+            echo "::group::X11 multi-window $scenario"
             compositor=0
             renderer=binary
             expected=binary
@@ -172,8 +174,10 @@ jobs:
               -e QUIVER_MULTI_RENDERER="$renderer" -e QUIVER_PROBE_EXPECT="$expected" \
               -e QUIVER_PROBE_OUTPUT=/output \
               -v "$PWD:/checkout:ro" -v "$output:/output" \
-              quiver-x11-ci bash dev/x11/run-gui.sh make x11-multi-smoke
+              quiver-x11-ci bash dev/x11/run-gui.sh make x11-multi-smoke || failed=1
+            echo "::endgroup::"
           done
+          exit "$failed"
       - name: Save native X11 evidence
         if: always()
         uses: actions/upload-artifact@v7.0.2

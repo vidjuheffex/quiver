@@ -368,6 +368,58 @@ static bool make_shape(Surface *s, int width, int height, ptrdiff_t n,
     return true;
 }
 
+/* Check that the child still belongs to its parent and is above any
+   overlapping, viewable child.  Disjoint Quiver clips do not need to be
+   ordered relative to each other.  Unconditionally raising on every
+   deduplicated redraw causes siblings to leapfrog and can invalidate
+   Picom's cached pixels of an ARGB parent even though the shapes did
+   not change.  Querying the tree also detects a destroyed surface. */
+static bool ensure_stacking(Surface *s, const double *clip, bool *raised)
+{
+    *raised = false;
+    xcb_query_tree_reply_t *tree = xcb_query_tree_reply(
+        s->connection, xcb_query_tree(s->connection, s->parent), NULL);
+    if (!tree) return false;
+
+    xcb_window_t *children = xcb_query_tree_children(tree);
+    int count = xcb_query_tree_children_length(tree);
+    int index = 0;
+    while (index < count && children[index] != s->surface) ++index;
+    if (index == count) {
+        free(tree);
+        return false;
+    }
+
+    int x = (int)clip[0], y = (int)clip[1];
+    int right = x + (int)ceil(clip[2]), bottom = y + (int)ceil(clip[3]);
+    bool raise = false;
+    for (int i = index + 1; i < count && !raise; ++i) {
+        xcb_get_window_attributes_reply_t *attrs = xcb_get_window_attributes_reply(
+            s->connection, xcb_get_window_attributes(s->connection, children[i]), NULL);
+        bool viewable = attrs && attrs->_class == XCB_WINDOW_CLASS_INPUT_OUTPUT &&
+            attrs->map_state == XCB_MAP_STATE_VIEWABLE;
+        free(attrs);
+        if (!viewable) continue;
+        xcb_get_geometry_reply_t *geom = xcb_get_geometry_reply(
+            s->connection, xcb_get_geometry(s->connection, children[i]), NULL);
+        if (!geom) continue;
+        int sibling_right = geom->x + geom->width + 2 * geom->border_width;
+        int sibling_bottom = geom->y + geom->height + 2 * geom->border_width;
+        raise = x < sibling_right && right > geom->x &&
+                y < sibling_bottom && bottom > geom->y;
+        free(geom);
+    }
+    free(tree);
+    if (raise) {
+        uint32_t above = XCB_STACK_MODE_ABOVE;
+        if (!checked(s, xcb_configure_window_checked(s->connection, s->surface,
+                                                     XCB_CONFIG_WINDOW_STACK_MODE, &above)))
+            return false;
+        *raised = true;
+    }
+    return !xcb_connection_has_error(s->connection);
+}
+
 static emacs_value module_update(emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
 {
     (void)nargs; (void)data;
@@ -409,12 +461,10 @@ static emacs_value module_update(emacs_env *env, ptrdiff_t nargs, emacs_value *a
         memcmp(s->last_clip, clip, sizeof(clip)) == 0 &&
         memcmp(s->last_style, style, sizeof(style)) == 0 &&
         memcmp(s->last_curves, curves, (size_t)n*sizeof(curves[0])) == 0) {
-        /* Checked raise verifies the child still exists after parent
-           destruction; no pixels or shapes need to be resent. */
-        uint32_t above = XCB_STACK_MODE_ABOVE;
-        if (!checked(s, xcb_configure_window_checked(s->connection, s->surface,
-                                                   XCB_CONFIG_WINDOW_STACK_MODE, &above)))
+        bool raised;
+        if (!ensure_stacking(s, clip, &raised))
             return xerror(s, env, "Quiver X11: bound surface disappeared");
+        if (raised) repaint_parent(s);
         return env->intern(env, ":unchanged");
     }
 
@@ -467,9 +517,8 @@ static emacs_value module_update(emacs_env *env, ptrdiff_t nargs, emacs_value *a
                          XCB_SHAPE_SK_BOUNDING, XCB_CLIP_ORDERING_Y_SORTED,
                          s->surface, 0, 0, count, rects));
     free(rects);
-    uint32_t above = XCB_STACK_MODE_ABOVE;
-    if (ok) ok = checked(s, xcb_configure_window_checked(s->connection, s->surface,
-                         XCB_CONFIG_WINDOW_STACK_MODE, &above));
+    bool raised;
+    if (ok) ok = ensure_stacking(s, clip, &raised);
     if (ok) ok = checked(s, xcb_map_window_checked(s->connection, s->surface));
     if (ok) ok = checked(s, xcb_clear_area_checked(s->connection, 0, s->surface, 0, 0, 0, 0));
     if (!ok) return xerror(s, env, "Quiver X11: could not update child surface");

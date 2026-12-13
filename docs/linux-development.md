@@ -177,3 +177,18 @@ surfaces, and two binary fallbacks without a compositor. It checks native
 bounds and stacking stability, physical clicks, per-split pixel accuracy,
 style changes, targeted destruction, and loss of just one alpha worker.
 These checks do not yet change the public selected-window activation policy.
+
+### Split repaint regression
+
+The first multi-window CI run passed uncomposited binary rendering but
+captured both cyan strokes turning black after selecting the splits under
+Picom. All 453 pixels of the second stroke changed from black back to cyan
+when the first stroke was updated. The native geometry and resource IDs
+remained unchanged. Identical updates had been unconditionally raising
+both sibling children. The stacking check now verifies parent membership
+and raises only when a viewable child above the surface overlaps its clip.
+Disjoint siblings retain their order, and genuine raises still notify the
+ARGB parent of damage. The regression test compares subsequent captures
+against the original valid overlay, including after physical selection.
+All four multi-window scenarios run even when one fails. Fresh CI is
+required to confirm the fix.
