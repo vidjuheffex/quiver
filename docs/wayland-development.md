@@ -117,8 +117,13 @@ For interactive browser testing, use `desktop` instead of `smoke` and add
 `-p 127.0.0.1:6082:6080` for Mutter or `-p 127.0.0.1:6083:6080` for KWin
 before the image name. Do not expose the local VNC frontend publicly.
 CI records the installed compositor version, verifies a unique mapped
-capture window at the required geometry, and uploads screenshots and
-startup logs. These tests are nested-compositor integration checks, not
+capture window at the required geometry, and uploads screenshots, startup
+logs and client Wayland protocol traces for Mutter/KWin. The KWin lab
+removes the Debian binary's unnecessary CAP_SYS_NICE file capability at
+image build time so it can run without elevating Docker privileges.
+Pointer tests allow separate event-loop turns for motion, press and
+release and still require both baseline and overlay clicks to hit the
+same token. These tests are nested-compositor integration checks, not
 hardware-accelerated, GNOME Shell or Plasma session tests. The existing
 Weston Emacs 30/31 and 1x/2x matrix remains unchanged in scope.
 

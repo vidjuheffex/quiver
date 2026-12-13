@@ -71,10 +71,28 @@
           (quiver--free-range range)))
     (quiver-pgtk-clear)))
 
-(defun quiver-pgtk-test-click-target ()
+(defun quiver-pgtk-test-click-target (next-stage)
+  ;; Moving and pressing in one X request burst can race a nested
+  ;; compositor's Wayland pointer focus update. Give the compositor and
+  ;; Emacs separate event-loop turns before sending the physical button.
   (with-current-buffer quiver-pgtk-test-buffer (goto-char (point-min)))
+  (when-let* ((capture (getenv "QUIVER_CAPTURE_WINDOW")))
+    (quiver-pgtk-test-run "xdotool" "windowfocus" "--sync" capture))
   (apply #'quiver-pgtk-test-run "xdotool" "mousemove"
-         (append (mapcar #'number-to-string quiver-pgtk-test-click) '("click" "1"))))
+         (mapcar #'number-to-string quiver-pgtk-test-click))
+  (run-at-time 0.35 nil #'quiver-pgtk-test-step
+               (list 'pointer-click next-stage)))
+
+(defun quiver-pgtk-test-input-diagnostics (stage)
+  (quiver-pgtk-test-log
+   "%s: expected target=%S physical=%S point=%S focus=%S pointer=%S last-input=%S"
+   stage quiver-pgtk-test-target quiver-pgtk-test-click
+   (with-current-buffer quiver-pgtk-test-buffer (point))
+   (frame-focus-state quiver-pgtk-test-frame) (mouse-pixel-position)
+   last-input-event)
+  (quiver-pgtk-test-log "Outer pointer: %s"
+                        (quiver-pgtk-test-run "xdotool" "getmouselocation"))
+  (quiver-pgtk-test-shot (format "%s" stage)))
 
 (defun quiver-pgtk-test-park-pointer ()
   ;; The outer X capture can include the compositor's software cursor. Keep it at
@@ -185,10 +203,21 @@
          (unless (eq (window-buffer (selected-window)) quiver-pgtk-test-buffer)
            (error "Fixture window is not displaying the test buffer"))
          (quiver-pgtk-test-geometry)
-         (quiver-pgtk-test-click-target)
-         (run-at-time 0.5 nil #'quiver-pgtk-test-step 'draw))
+         (quiver-pgtk-test-click-target 'draw))
+        (`(pointer-click ,next-stage)
+         (quiver-pgtk-test-log "Pointer before click: %S focus=%S expected=%S"
+                               (mouse-pixel-position)
+                               (frame-focus-state quiver-pgtk-test-frame)
+                               quiver-pgtk-test-click)
+         (quiver-pgtk-test-run "xdotool" "mousedown" "1")
+         (run-at-time 0.12 nil #'quiver-pgtk-test-step
+                      (list 'pointer-release next-stage)))
+        (`(pointer-release ,next-stage)
+         (quiver-pgtk-test-run "xdotool" "mouseup" "1")
+         (run-at-time 0.5 nil #'quiver-pgtk-test-step next-stage))
         ('draw
          (unless (quiver-pgtk-test-hit-p)
+           (quiver-pgtk-test-input-diagnostics 'baseline-miss)
            (error "Baseline physical click missed; cannot validate passthrough"))
          (with-current-buffer quiver-pgtk-test-buffer (goto-char (point-min)))
          (quiver-pgtk-test-park-pointer)
@@ -229,10 +258,10 @@
                     quiver-pgtk-test-paints)
            (error "Overlay not reapplied on GTK redraw"))
          (quiver-pgtk-test-shot "overlay")
-         (quiver-pgtk-test-click-target)
-         (run-at-time 0.5 nil #'quiver-pgtk-test-step 'hide))
+         (quiver-pgtk-test-click-target 'hide))
         ('hide
          (unless (quiver-pgtk-test-hit-p)
+           (quiver-pgtk-test-input-diagnostics 'overlay-miss)
            (error "Overlay interfered with physical pointer input"))
          (quiver-pgtk-test-log "Physical click passed through native Wayland arrow")
          (quiver-pgtk-test-park-pointer)

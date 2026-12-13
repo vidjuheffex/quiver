@@ -55,8 +55,12 @@ USER quiver
 
 FROM lab-base AS lab-kwin
 USER root
+# Debian gives kwin_wayland CAP_SYS_NICE=ep for desktop sessions.
+# Remove that unnecessary file capability for the unprivileged nested lab.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    kwin-wayland breeze-cursor-theme libgl1-mesa-dri libegl-mesa0 \
+    kwin-wayland breeze-cursor-theme libgl1-mesa-dri libegl-mesa0 libcap2-bin \
+    && setcap -r /usr/bin/kwin_wayland \
+    && test -z "$(getcap /usr/bin/kwin_wayland)" \
     && rm -rf /var/lib/apt/lists/*
 ENV QUIVER_WAYLAND_COMPOSITOR=kwin
 USER quiver

@@ -175,16 +175,29 @@ if [[ -z "$outer_window" ]]; then
 fi
 xwininfo -id "$outer_window"
 timeout 5s xdotool windowfocus --sync "$outer_window"
+export QUIVER_CAPTURE_WINDOW="$outer_window"
 echo "$compositor outer capture window ready: $outer_window"
 
 if [[ "$mode" == smoke ]]; then
-    if ! timeout --kill-after=5s 120s env -u DISPLAY GDK_BACKEND=wayland \
+    # Retain protocol-level evidence for the new compositors, including
+    # pointer enter/motion/button events before the first native draw.
+    # Keep the normal CI log readable; the complete trace is an artifact.
+    trace=()
+    if [[ "$compositor" != weston ]]; then trace=(WAYLAND_DEBUG=client); fi
+    status=0
+    timeout --kill-after=5s 120s env -u DISPLAY GDK_BACKEND=wayland "${trace[@]}" \
         "${session[@]}" emacs -Q --fullscreen -L . \
-        -l tests/quiver-pgtk-native-smoke.el; then
+        -l tests/quiver-pgtk-native-smoke.el >/tmp/quiver-emacs.log 2>&1 || status=$?
+    grep -vE '^\[[[:space:]0-9.]+\]' /tmp/quiver-emacs.log || true
+    if (( status != 0 )); then
         cat "$compositor_log"
-        exit 1
+        if [[ "$compositor" != weston ]]; then
+            echo '=== Wayland pointer and keyboard focus events ==='
+            grep -E 'wl_pointer[@#][0-9]+\.(enter|leave|motion|button)|wl_keyboard[@#][0-9]+\.(enter|leave)' \
+                /tmp/quiver-emacs.log | tail -n 60 || true
+        fi
     fi
-    exit 0
+    exit "$status"
 fi
 
 # The passwordless VNC socket is confined to the container; only its
