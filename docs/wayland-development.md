@@ -104,3 +104,11 @@ docker compose -f dev/wayland/compose.yaml logs -f wayland
 
 The CI browser startup check also exercises the published HTTP port and the
 internal VNC handshake separately from the Emacs rendering test.
+
+The outer X11 VNC process is launched with `WAYLAND_DISPLAY` and
+`WAYLAND_SOCKET` unset and `XDG_SESSION_TYPE=x11`: x11vnc 0.9.17
+otherwise exits on the inherited Wayland environment despite an explicit
+X display (reproduced independently with Xvfb). Startup now verifies the
+RFB greeting on IPv4 loopback before starting websockify, checks the HTTP
+endpoint, and monitors VNC alongside Weston and Emacs. A successful browser
+startup logs `VNC RFB handshake ready on 127.0.0.1:5900` before HTTP readiness.

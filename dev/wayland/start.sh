@@ -107,10 +107,36 @@ fi
 
 # The passwordless VNC socket is confined to the container; only its
 # browser endpoint is published on host loopback by Compose.
-x11vnc -display "$DISPLAY" -localhost -rfbport 5900 \
-    -forever -shared -nopw -noxdamage -quiet >/tmp/quiver-vnc.log 2>&1 &
-pids+=("$!")
-websockify --web=/usr/share/novnc 0.0.0.0:6080 localhost:5900 &
+# x11vnc 0.9.17 refuses a Wayland session based on the environment,
+# even with an explicit X display. It captures the OUTER Xvfb only.
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XDG_SESSION_TYPE=x11 \
+    x11vnc -display "$DISPLAY" -localhost -rfbport 5900 \
+    -forever -shared -nopw -noxdamage >/tmp/quiver-vnc.log 2>&1 &
+vnc_pid=$!
+pids+=("$vnc_pid")
+vnc_ready() {
+    python3 - <<'PY'
+import socket
+try:
+    with socket.create_connection(("127.0.0.1", 5900), timeout=1) as conn:
+        with conn.makefile("rb") as stream:
+            ready = stream.read(12).startswith(b"RFB ")
+except OSError:
+    ready = False
+raise SystemExit(0 if ready else 1)
+PY
+}
+deadline=$((SECONDS + 15))
+until vnc_ready; do
+    if ! kill -0 "$vnc_pid" 2>/dev/null || ((SECONDS >= deadline)); then
+        echo "x11vnc failed its RFB handshake" >&2
+        cat /tmp/quiver-vnc.log
+        exit 1
+    fi
+    sleep .1
+done
+echo "VNC RFB handshake ready on 127.0.0.1:5900"
+websockify --web=/usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 &
 web_pid=$!
 pids+=("$web_pid")
 env -u DISPLAY GDK_BACKEND=wayland dbus-run-session -- \
@@ -125,14 +151,14 @@ for ((i=0;i<100;i++)); do
         echo "noVNC HTTP frontend ready on port 6080"
         break
     fi
-    if ! kill -0 "$web_pid" "$weston_pid" "$emacs_pid" 2>/dev/null; then
+    if ! kill -0 "$web_pid" "$weston_pid" "$emacs_pid" "$vnc_pid" 2>/dev/null; then
         cat /tmp/quiver-weston.log /tmp/quiver-emacs.log /tmp/quiver-vnc.log
         exit 1
     fi
     sleep .1
 done
 python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:6080/vnc.html", timeout=2).close()'
-if wait -n "$web_pid" "$weston_pid" "$emacs_pid"; then
+if wait -n "$web_pid" "$weston_pid" "$emacs_pid" "$vnc_pid"; then
     echo "A graphical lab process exited" >&2
 else
     echo "A graphical lab process failed" >&2

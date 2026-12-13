@@ -192,8 +192,10 @@ jobs:
           done
           test "$ready" = 1
           grep -qi novnc /tmp/quiver-vnc.html
-          docker exec "$name" python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",5900),2); assert s.recv(12).startswith(b"RFB "); s.close()'
+          docker exec "$name" python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",5900),2); assert s.makefile("rb").read(12).startswith(b"RFB "); s.close()'
+          docker logs "$name" 2>&1 | grep 'VNC RFB handshake ready'
       - name: Verify draw-after rendering, alpha pixels and physical input
+        if: success() || failure()
         run: |
           mkdir -p "$RUNNER_TEMP/quiver-wayland"
           chmod 777 "$RUNNER_TEMP/quiver-wayland"
