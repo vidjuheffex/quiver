@@ -1,6 +1,7 @@
 ;;; quiver-x11-multi-smoke.el --- Real X11 split surface isolation -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (require 'quiver)
+(load (expand-file-name "tests/quiver-visible-fixture.el" quiver--directory) nil t)
 (require 'json)
 (require 'cl-lib)
 
@@ -10,6 +11,7 @@
   (if (equal (getenv "QUIVER_PROBE_EXPECT") "alpha") 'alpha 'binary))
 (defvar quiver-multi-frame nil)
 (defvar quiver-multi-entries nil)
+(defvar quiver-multi-deadline nil)
 
 (cl-defstruct quiver-multi-entry
   window buffer source target session original)
@@ -59,6 +61,7 @@
                  (equal (plist-get original :worker) (plist-get now :worker))
                  (equal (plist-get original :serial) (plist-get now :serial)))
       (error "Sibling surface changed: %S -> %S" original now))
+    (quiver-visible-test-assert (quiver-multi-entry-session entry) 1)
     now))
 
 (defun quiver-multi-window-exists-p (id)
@@ -167,13 +170,30 @@
         ('draw
          (quiver-multi-run "xdotool" "mousemove" "10" "10")
          (quiver-multi-shot "before")
-         (dolist (entry quiver-multi-entries)
-           (setf (quiver-multi-entry-session entry)
-                 (quiver--draw-session (quiver-multi-entry-window entry)
-                                        (quiver-multi-entry-source entry)
-                                        (list (quiver-multi-entry-target entry))))
-           (quiver--refresh (quiver-multi-entry-session entry)))
-         (run-at-time .5 nil #'quiver-multi-step 'both))
+         (quiver-visible-test-enable
+          (mapcar (lambda (entry)
+                    (list (quiver-multi-entry-window entry)
+                          (quiver-multi-entry-source entry)
+                          (quiver-multi-entry-target entry)))
+                  quiver-multi-entries))
+         (setq quiver-multi-deadline (+ (float-time) 10))
+         (run-at-time .2 nil #'quiver-multi-step 'await-semantic))
+        ('await-semantic
+         (let ((sessions (mapcar (lambda (entry)
+                                  (quiver-visible-test-ready
+                                   (quiver-multi-entry-window entry)))
+                                quiver-multi-entries)))
+           (cond
+            ((cl-every #'identity sessions)
+             (cl-mapc (lambda (entry session)
+                        (setf (quiver-multi-entry-session entry) session)
+                        (quiver-visible-test-assert session 1))
+                      quiver-multi-entries sessions)
+             (quiver-multi-log "Public visible scope acquired two semantic X11 drawings")
+             (run-at-time .5 nil #'quiver-multi-step 'both))
+            ((< (float-time) quiver-multi-deadline)
+             (run-at-time .1 nil #'quiver-multi-step 'await-semantic))
+            (t (error "Public semantic activation timed out: %S" quiver--controllers)))))
         ('both
          (dolist (entry quiver-multi-entries)
            (setf (quiver-multi-entry-original entry)
@@ -250,13 +270,17 @@
                         (not (equal (plist-get info :worker)
                                     (plist-get original :worker))))
              (error "Binary fallback did not own a new compositor worker: %S" info)))
+         (quiver-visible-test-assert
+          (quiver-multi-entry-session (car quiver-multi-entries)) 1)
          (quiver-multi-shot "fallback")
-         (quiver-multi-log "X11 alpha worker loss isolated to first split")
+         (quiver-multi-log "X11 alpha worker loss isolated to first split without a semantic requery")
          (run-at-time .1 nil #'quiver-multi-step 'clear-first))
         ('clear-first
          (let* ((a (car quiver-multi-entries))
                 (id (plist-get (quiver-multi-native a) :window)))
-           (quiver--clear-session (quiver-multi-entry-session a))
+           (quiver-visible-test-disable (quiver-multi-entry-buffer a))
+           (when (quiver--controller-for-window (quiver-multi-entry-window a))
+             (error "Disabling first split retained its semantic controller"))
            (quiver-multi-await (lambda () (not (quiver-multi-window-exists-p id)))
                                "first native surface destruction")
            (quiver-multi-same-owner (cadr quiver-multi-entries)))
@@ -265,17 +289,19 @@
          (quiver-multi-shot "after-first")
          (let ((id (plist-get (quiver-multi-same-owner
                                (cadr quiver-multi-entries)) :window)))
-           (quiver-clear)
+           (quiver-visible-test-disable
+            (quiver-multi-entry-buffer (cadr quiver-multi-entries)))
            (quiver-multi-await (lambda () (not (quiver-multi-window-exists-p id)))
                                "last native surface destruction"))
-         (unless (null quiver--sessions) (error "Native drawing registry not empty"))
+         (unless (and (null quiver--sessions) (null quiver--controllers))
+           (error "Native or semantic drawing registry not empty"))
          (run-at-time .5 nil #'quiver-multi-step 'finish))
         ('finish
          (quiver-multi-shot "after")
          (quiver-multi-log "%s" (quiver-multi-run "python3"
                                                  "tests/quiver-x11-multi-pixels.py"
                                                  quiver-multi-output))
-         (quiver-multi-log "X11 simultaneous %s split surface isolation passed"
+         (quiver-multi-log "X11 simultaneous %s split semantic activation and isolation passed"
                            quiver-multi-expected)
          (kill-emacs 0))
         (_ (error "Unknown test stage %S" stage)))
