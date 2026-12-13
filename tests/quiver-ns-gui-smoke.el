@@ -9,6 +9,7 @@
 (defvar quiver-ns-smoke-stage nil)
 (defvar quiver-ns-smoke-windows nil)
 (defvar quiver-ns-smoke-deadline nil)
+(defvar quiver-ns-smoke-targets nil)
 
 (defun quiver-ns-smoke-state (session)
   (funcall (quiver--renderer-inspect (quiver--session-renderer session))))
@@ -45,7 +46,7 @@
 
 (defun quiver-ns-smoke-run ()
   "Prepare two real NS splits and verify independent layer attachment.
-Use M-x quiver-ns-smoke-next after visually checking each stage."
+Press F8 in the fixture buffers after visually checking each stage."
   (interactive)
   (unless (and (display-graphic-p) (eq window-system 'ns))
     (user-error "Run this in a graphical macOS NS Emacs"))
@@ -57,6 +58,7 @@ Use M-x quiver-ns-smoke-next after visually checking each stage."
          (windows (list a b)))
     (setq quiver-ns-smoke-sessions nil
           quiver-ns-smoke-buffers nil
+          quiver-ns-smoke-targets nil
           quiver-ns-smoke-windows windows)
     (cl-loop for window in windows for index from 0 do
              (let ((buffer (get-buffer-create (format "*Quiver NS split %d*" index)))
@@ -64,6 +66,10 @@ Use M-x quiver-ns-smoke-next after visually checking each stage."
                (push buffer quiver-ns-smoke-buffers)
                (with-current-buffer buffer
                  (erase-buffer)
+                 ;; A local key avoids the minibuffer, which deliberately
+                 ;; suspends all automatic semantic annotations.
+                 (use-local-map (make-sparse-keymap))
+                 (local-set-key [f8] #'quiver-ns-smoke-next)
                  (setq-local mode-line-format nil cursor-type nil
                              quiver-line-width (if (= index 0) 3.0 2.5)
                              quiver-opacity .65)
@@ -84,7 +90,9 @@ Use M-x quiver-ns-smoke-next after visually checking each stage."
                (set-window-buffer window buffer)
                (set-window-start window 1)
                (set-window-point window (car source))
+               (push target quiver-ns-smoke-targets)
                (push (list window source target) quiver-ns-smoke-sessions))))
+  (setq quiver-ns-smoke-targets (nreverse quiver-ns-smoke-targets))
   (redisplay t)
   (quiver-visible-test-enable (nreverse quiver-ns-smoke-sessions))
   (setq quiver-ns-smoke-sessions nil
@@ -100,7 +108,7 @@ Use M-x quiver-ns-smoke-next after visually checking each stage."
       (setq quiver-ns-smoke-sessions sessions)
       (mapc #'quiver-ns-smoke-check sessions)
       (setq quiver-ns-smoke-stage 'both)
-      (message "NS smoke: verify two visible semantic arrows and click each; then M-x quiver-ns-smoke-next"))
+      (message "NS smoke: click bravo in the left split and delta in the right; then press F8"))
      ((< (float-time) quiver-ns-smoke-deadline)
       (run-at-time .25 nil #'quiver-ns-smoke-await))
      (t (error "NS public semantic activation timed out: %S" quiver--controllers)))))
@@ -114,13 +122,18 @@ Use M-x quiver-ns-smoke-next after visually checking each stage."
       ('both
        (quiver-ns-smoke-refresh)
        (mapc #'quiver-ns-smoke-check (list a b))
+       (cl-mapc
+        (lambda (window target)
+          (unless (quiver--contains-p target (window-point window))
+            (user-error "Click both reference glyphs before pressing F8")))
+        quiver-ns-smoke-windows quiver-ns-smoke-targets)
        (with-current-buffer (quiver--session-buffer a)
          (setq-local quiver-line-width 1.5))
        (quiver--refresh a)
        (quiver-ns-smoke-check a)
        (quiver-ns-smoke-check b)
        (setq quiver-ns-smoke-stage 'narrow)
-       (message "Verify only the first arrow narrowed; then M-x quiver-ns-smoke-next"))
+       (message "Verify only the first arrow narrowed; then press F8"))
       ('narrow
        (with-current-buffer (quiver--session-buffer a)
          (setq-local quiver-line-width 3.0))
@@ -138,7 +151,7 @@ Use M-x quiver-ns-smoke-next after visually checking each stage."
        (unless (not (plist-get (quiver-ns-smoke-state a) :bound))
          (error "First drawing retained native binding"))
        (setq quiver-ns-smoke-stage 'one)
-       (message "Verify only the second arrow remains; then M-x quiver-ns-smoke-next"))
+       (message "Verify only the second arrow remains; then press F8"))
       ('one
        (quiver-ns-smoke-check b)
        (quiver-visible-test-disable (quiver--session-buffer b))

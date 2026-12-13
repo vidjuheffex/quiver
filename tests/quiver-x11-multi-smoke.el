@@ -12,6 +12,9 @@
 (defvar quiver-multi-frame nil)
 (defvar quiver-multi-entries nil)
 (defvar quiver-multi-deadline nil)
+(defvar quiver-multi-document-specs nil)
+(defvar quiver-multi-document-sessions nil)
+(defvar quiver-multi-document-left-id nil)
 
 (cl-defstruct quiver-multi-entry
   window buffer source target session original)
@@ -138,6 +141,68 @@
                    (quiver--style quiver-multi-frame))
           :mode (symbol-name quiver-multi-expected)
           :placement (symbol-name (plist-get info :placement)))))
+
+(defun quiver-multi-prepare-same-document ()
+  "Show separate bindings in two views of one actual document."
+  (let* ((a (car quiver-multi-entries))
+         (b (cadr quiver-multi-entries))
+         (left (quiver-multi-entry-window a))
+         (right (quiver-multi-entry-window b))
+         (buffer (quiver-multi-entry-buffer a))
+         (text (with-current-buffer (quiver-multi-entry-buffer b)
+                 (buffer-substring-no-properties (point-min) (point-max))))
+         offset)
+    (with-current-buffer buffer
+      (save-excursion
+        (goto-char (point-max))
+        (insert "\n\n")
+        (setq offset (1- (point)))
+        (insert text))
+      (set-buffer-modified-p nil))
+    (cl-labels ((shift (range)
+                  (cons (+ offset (car range)) (+ offset (cdr range)))))
+      (setq quiver-multi-document-specs
+            (list (list left (quiver-multi-entry-source a)
+                        (quiver-multi-entry-target a))
+                  (list right (shift (quiver-multi-entry-source b))
+                        (shift (quiver-multi-entry-target b))))))
+    (set-window-buffer right buffer)
+    (set-window-point right (car (nth 1 (cadr quiver-multi-document-specs))))
+    (set-window-start right (1+ offset))
+    (set-window-point left (car (quiver-multi-entry-source a)))
+    (set-window-start left 1)
+    (select-window right)
+    (redisplay t)
+    (quiver-visible-test-enable quiver-multi-document-specs)
+    (setq quiver-multi-deadline (+ (float-time) 10))
+    (run-at-time .25 nil #'quiver-multi-step 'same-document)))
+
+(defun quiver-multi-document-ready ()
+  (mapcar (lambda (spec) (quiver-visible-test-ready (car spec)))
+          quiver-multi-document-specs))
+
+(defun quiver-multi-document-assert (sessions)
+  "Check both accepted identities and the shared document request count."
+  (unless (and (cl-every #'identity sessions)
+               (= 2 (length quiver--sessions))
+               (= 2 (length quiver--controllers))
+               (not (eq (car sessions) (cadr sessions))))
+    (error "Same-document split ownership is not independent"))
+  (cl-mapc
+   (lambda (session spec)
+     (quiver-visible-test-assert session 2)
+     (let* ((state (quiver--controller-for-window (car spec)))
+            (result (quiver--controller-result state))
+            (info (funcall (quiver--renderer-inspect
+                            (quiver--session-renderer session)))))
+       (unless (and (equal (quiver-result-definition result) (nth 1 spec))
+                    (equal (quiver-result-references result) (list (nth 2 spec)))
+                    (plist-get info :mapped)
+                    (> (or (plist-get info :window) 0) 0))
+         (error "Wrong same-document binding or surface: %S %S" result info))))
+   sessions quiver-multi-document-specs)
+  (unless (eq (selected-window) (car (cadr quiver-multi-document-specs)))
+    (error "Acquiring another drawing selected its window")))
 
 (defun quiver-multi-step (stage)
   (condition-case err
@@ -303,7 +368,73 @@
                                                  quiver-multi-output))
          (quiver-multi-log "X11 simultaneous %s split semantic activation and isolation passed"
                            quiver-multi-expected)
-         (kill-emacs 0))
+         (quiver-multi-prepare-same-document))
+        ('same-document
+         (let ((sessions (quiver-multi-document-ready)))
+           (cond
+            ((cl-every #'identity sessions)
+             (quiver-multi-document-assert sessions)
+             (setq quiver-multi-document-sessions sessions)
+             (quiver-multi-shot "same-document")
+             ;; Explicit configuration changes are observed on the next
+             ;; normal reconciliation; no provider request is needed.
+             (setq quiver-window-scope 'selected)
+             (quiver--schedule-observe)
+             (run-at-time .75 nil #'quiver-multi-step 'same-selected))
+            ((< (float-time) quiver-multi-deadline)
+             (run-at-time .1 nil #'quiver-multi-step 'same-document))
+            (t (error "Same-document semantic activation timed out")))))
+        ('same-selected
+         (let* ((a (car quiver-multi-document-sessions))
+                (b (cadr quiver-multi-document-sessions))
+                (left (quiver--session-window a)))
+           (unless (and (not (quiver--controller-for-window left))
+                        (not (quiver--session-owned-p a))
+                        (= 1 (length quiver--sessions)))
+             (error "Selected scope retained the background binding"))
+           (quiver-visible-test-assert b 2)
+           (setq quiver-window-scope 'visible
+                 quiver-multi-deadline (+ (float-time) 10))
+           (quiver--schedule-observe)
+           (run-at-time .25 nil #'quiver-multi-step 'same-visible)))
+        ('same-visible
+         (let ((sessions (quiver-multi-document-ready)))
+           (cond
+            ((cl-every #'identity sessions)
+             (quiver-multi-document-assert sessions)
+             (unless (and (not (eq (car sessions) (car quiver-multi-document-sessions)))
+                          (eq (cadr sessions) (cadr quiver-multi-document-sessions)))
+               (error "Scope transition replaced the selected session"))
+             (setq quiver-multi-document-sessions sessions
+                   quiver-multi-document-left-id
+                   (plist-get (funcall (quiver--renderer-inspect
+                                        (quiver--session-renderer (car sessions))))
+                              :window))
+             (delete-window (quiver--session-window (car sessions)))
+             (redisplay t)
+             (setq quiver-multi-deadline (+ (float-time) 10))
+             (run-at-time .5 nil #'quiver-multi-step 'same-deleted))
+            ((< (float-time) quiver-multi-deadline)
+             (run-at-time .1 nil #'quiver-multi-step 'same-visible))
+            (t (error "Visible scope did not restore a cached binding")))))
+        ('same-deleted
+         (let ((a (car quiver-multi-document-sessions))
+               (b (cadr quiver-multi-document-sessions)))
+           (cond
+            ((and (not (quiver--session-owned-p a))
+                  (not (quiver-multi-window-exists-p quiver-multi-document-left-id))
+                  (= 1 (length quiver--controllers))
+                  (eq b (quiver-visible-test-ready (quiver--session-window b))))
+             (quiver-visible-test-assert b 2)
+             (quiver-multi-shot "same-document-survivor")
+             (quiver-visible-test-disable (quiver--session-buffer b))
+             (unless (and (null quiver--sessions) (null quiver--controllers))
+               (error "Same-document cleanup retained owners"))
+             (quiver-multi-log "X11 same-document distinct bindings, scope/cache transitions and split deletion passed")
+             (kill-emacs 0))
+            ((< (float-time) quiver-multi-deadline)
+             (run-at-time .1 nil #'quiver-multi-step 'same-deleted))
+            (t (error "Deleting one split did not preserve its sibling")))))
         (_ (error "Unknown test stage %S" stage)))
     (error
      (quiver-multi-log "X11 multi-window failure at %S: %S" stage err)

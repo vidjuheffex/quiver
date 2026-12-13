@@ -143,3 +143,20 @@ Changing scope, focus or minibuffer state retires only ineligible
 controllers. `quiver-refresh` clears caches for the eligible window
 scope. Unit tests exercise the public policy and independent recovery;
 full native semantic integration and release validation follow.
+
+### End-to-end public-scope verification
+
+The existing real X11, PGTK and Windows simultaneous pixel fixtures now
+acquire both surfaces through public `quiver-mode` and visible scope,
+using a deterministic range provider, real idle timers, acknowledged
+native rendering and public mode disable. The strict original pixel
+comparisons remain. Native Windows termination and PGTK binding loss
+additionally exercise fallback and recovery in an unselected split,
+with the selected sibling continuously ready and the same accepted
+result, without extra semantic queries. X11 alpha worker loss still
+checks independent solid fallback, and X11 adds a same-document case
+with separate bindings, scope switches, cache reuse and split deletion.
+The graphical NS smoke uses the public scope and F8 for stage transitions
+so the minibuffer does not suspend its controllers. Its real desktop
+pixel/input validation remains a maintainer check. Full CI is required
+before the release metadata is prepared.
