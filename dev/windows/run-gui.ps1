@@ -53,6 +53,7 @@ if ($LASTEXITCODE -ne 0) { throw "Native compilation failed: $LASTEXITCODE" }
 & python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
 if ($LASTEXITCODE -ne 0) { throw 'Pillow install failed' }
 $originalScale = $null
+$originalResolution = $null
 $env:QUIVER_PROBE_SCALE = [string]$ScalePercent
 try {
     if ($ConfigureDpi) {
@@ -63,6 +64,13 @@ try {
         if ($LASTEXITCODE -ne 0 -or $originalScale -notmatch '^\d+$') {
             throw 'Cannot read original desktop scale'
         }
+        $resolution = & $dpiLab resolution
+        if ($LASTEXITCODE -ne 0 -or $resolution -notmatch '^\d+ \d+$') {
+            throw 'Cannot read original desktop resolution'
+        }
+        $originalResolution = $resolution -split ' '
+        & $dpiLab prepare-resolution $ScalePercent
+        if ($LASTEXITCODE -ne 0) { throw 'Desktop cannot expose requested scale' }
         & $dpiLab set $ScalePercent
         if ($LASTEXITCODE -ne 0) { throw 'Cannot set requested desktop scale' }
         Start-Sleep -Seconds 2
@@ -72,8 +80,14 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Win32 GUI probe failed: $LASTEXITCODE" }
 } finally {
     if ($ConfigureDpi -and $null -ne $originalScale -and $originalScale -match '^\d+$') {
+        $restoreFailed = $false
         & $dpiLab set $originalScale
-        if ($LASTEXITCODE -ne 0) { throw 'Could not restore original desktop scale' }
+        if ($LASTEXITCODE -ne 0) { $restoreFailed = $true }
+        if ($null -ne $originalResolution) {
+            & $dpiLab set-resolution $originalResolution[0] $originalResolution[1]
+            if ($LASTEXITCODE -ne 0) { $restoreFailed = $true }
+        }
+        if ($restoreFailed) { throw 'Could not restore original desktop scale/resolution' }
     }
     Remove-Item Env:QUIVER_PROBE_SCALE -ErrorAction SilentlyContinue
 }

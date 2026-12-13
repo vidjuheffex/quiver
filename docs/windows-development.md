@@ -90,14 +90,24 @@ For disposable hosted CI desktops only, dpi-lab.cpp uses the private
 DisplayConfig scale-control packets described by the
 [Windows DPI scaling sample](https://github.com/lihas/windows-DPI-scaling-sample).
 The build checks the packet sizes, requires one active display source,
-checks the supported scale range, and restores the previous scale in
-a finally block. An unavailable scale or unsupported display driver
-fails explicitly. No private DPI-control API belongs to the installed
+checks the supported scale range, and restores the previous scale and
+resolution in a finally block. The original 1024x768 runner supported
+125% but rejected 150%. The lab now tries larger advertised display
+modes using the documented ChangeDisplaySettings API without persisting
+the mode. It still fails explicitly if no available mode supports the
+requested scale; it does not substitute a different scale. No private DPI-control API belongs to the installed
 renderer. For local testing, set Windows Display Settings to the
 desired scale yourself and pass -ScalePercent 125 or 150, without
 -ConfigureDpi. The test verifies the real scale even in manual mode.
 
-The scaled tests are pending CI. Live DPI changes and mixed monitors,
+Real 125% passed: 852 stroke pixels, 374 antialiased pixels, zero
+blend errors and unrelated changes, all 91 physical cubic samples
+covered, physical clicks and cleanup. At 100%, restoring from minimize
+exposed a transient invalid client rectangle/transform. The helper
+hides while waiting for geometry to settle (at most 500 ms) and still
+retires persistent invalidation or a genuine DPI/monitor change.
+The 150% and updated lifecycle tests require fresh CI.
+Live DPI changes and mixed monitors,
 non-96-DPI full lifecycle, recovery, additional Windows/Emacs versions
 and production transport/build/install integration remain separate
 milestones. Windows still uses highlights in the installed package.

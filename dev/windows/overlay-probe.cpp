@@ -50,6 +50,7 @@ struct Surface {
     int x = 0, y = 0, logical_width = 0, logical_height = 0;
     int width = 0, height = 0;
     UINT overlay_dpi = 0;
+    ULONGLONG invalid_since = 0;
     bool visible = false;
 
     ~Surface() {
@@ -148,6 +149,24 @@ void hide(Surface& s) {
     s.visible = false;
 }
 
+// A restore can expose a visible HWND before its client rectangle and
+// DPI transforms have settled. Never paint a stale surface during this
+// interval, but do not permanently retire it for one transient sample.
+// This also coalesces intermediate resize notifications. Persistent
+// invalid geometry must still retire the worker within a bounded time.
+bool wait_for_geometry(Surface& s, const char* reason) {
+    hide(s);
+    const auto now = GetTickCount64();
+    if (!s.invalid_since) {
+        s.invalid_since = now;
+        fprintf(stderr, "waiting for geometry: %s\n", reason);
+        return true;
+    }
+    if (now - s.invalid_since < 500) return true;
+    fprintf(stderr, "retired: %s\n", reason);
+    return false;
+}
+
 bool sync_window(Surface& s) {
     if (!parent_alive(s)) {
         fprintf(stderr, "retired: frame or owner process lost\n");
@@ -157,13 +176,12 @@ bool sync_window(Surface& s) {
     // monitor. Never sample or paint that transient geometry.
     if (!IsWindowVisible(s.owner) || IsIconic(s.owner)) {
         hide(s);
+        s.invalid_since = 0;
         return true;
     }
     ClientGeometry current{};
-    if (!sample_geometry(s, current)) {
-        fprintf(stderr, "retired: client geometry unavailable\n");
-        return false;
-    }
+    if (!sample_geometry(s, current))
+        return wait_for_geometry(s, "client geometry unavailable");
     if (current.owner_dpi != s.original.owner_dpi ||
         current.awareness != s.original.awareness ||
         current.monitor != s.original.monitor ||
@@ -177,9 +195,11 @@ bool sync_window(Surface& s) {
             s.original.physical.right-s.original.physical.left ||
         current.physical.bottom-current.physical.top !=
             s.original.physical.bottom-s.original.physical.top ||
-        current.clip_size.cx != s.width || current.clip_size.cy != s.height) {
-        fprintf(stderr, "retired: client size changed\n");
-        return false;
+        current.clip_size.cx != s.width || current.clip_size.cy != s.height)
+        return wait_for_geometry(s, "client size changed");
+    if (s.invalid_since) {
+        fprintf(stderr, "client geometry settled\n");
+        s.invalid_since = 0;
     }
     if (GetForegroundWindow() != s.owner) {
         hide(s);

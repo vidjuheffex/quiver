@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
+#include <utility>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -67,7 +69,99 @@ GetScale query(const DISPLAYCONFIG_PATH_SOURCE_INFO& source) {
     return packet;
 }
 
+DEVMODEW current_mode() {
+    DEVMODEW mode{};
+    mode.dmSize = sizeof(mode);
+    if (!EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode))
+        throw std::runtime_error("EnumDisplaySettings current mode failed");
+    return mode;
+}
+
+// A 1024x768 display can cap the Windows scale menu at 125%.
+// Use only advertised modes, without changing the saved registry mode.
+bool change_resolution(DWORD width, DWORD height) {
+    DEVMODEW mode = current_mode();
+    if (mode.dmPelsWidth == width && mode.dmPelsHeight == height) return true;
+    mode.dmPelsWidth = width;
+    mode.dmPelsHeight = height;
+    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+    const LONG tested = ChangeDisplaySettingsW(&mode, CDS_TEST);
+    if (tested != DISP_CHANGE_SUCCESSFUL) {
+        fprintf(stderr, "Display mode %lux%lu rejected: %ld\n", width, height, tested);
+        return false;
+    }
+    const LONG applied = ChangeDisplaySettingsW(&mode, 0);
+    if (applied != DISP_CHANGE_SUCCESSFUL) {
+        fprintf(stderr, "Display mode %lux%lu not applied: %ld\n", width, height, applied);
+        return false;
+    }
+    for (int retry = 0; retry < 30; ++retry) {
+        const auto actual = current_mode();
+        if (actual.dmPelsWidth == width && actual.dmPelsHeight == height) {
+            printf("Display resolution %lux%lu\n", width, height);
+            return true;
+        }
+        Sleep(100);
+    }
+    return false;
+}
+
+bool supports_scale(int target) {
+    const auto info = query(single_source());
+    const int minimum = scales[0];
+    const int maximum = scales[-info.minimum+info.maximum];
+    printf("Display scale range %d%%..%d%% (current %d%%)\n", minimum, maximum,
+           scales[-info.minimum+info.current]);
+    return target >= minimum && target <= maximum;
+}
+
+void prepare_resolution(int target) {
+    if (supports_scale(target)) return;
+    std::vector<std::pair<DWORD, DWORD>> candidates;
+    DEVMODEW mode{};
+    mode.dmSize = sizeof(mode);
+    for (DWORD index = 0; EnumDisplaySettingsW(nullptr, index, &mode); ++index) {
+        const auto dimensions = std::make_pair(mode.dmPelsWidth, mode.dmPelsHeight);
+        if (mode.dmBitsPerPel >= 24 && dimensions.first >= 1280 &&
+            dimensions.second >= 900 &&
+            std::find(candidates.begin(), candidates.end(), dimensions) == candidates.end())
+            candidates.push_back(dimensions);
+        mode = {};
+        mode.dmSize = sizeof(mode);
+    }
+    // Prefer conventional HD/Full-HD sizes; avoid unnecessarily huge
+    // framebuffers on the software-rendered hosted runner.
+    std::sort(candidates.begin(), candidates.end(), [](auto a, auto b) {
+        const auto score = [](auto size) {
+            return std::abs(static_cast<long>(size.first) - 1920) +
+                   std::abs(static_cast<long>(size.second) - 1080);
+        };
+        return score(a) < score(b);
+    });
+    for (const auto& [width, height] : candidates) {
+        printf("Advertised larger display mode: %lux%lu\n", width, height);
+        if (!change_resolution(width, height)) continue;
+        Sleep(750);
+        if (supports_scale(target)) return;
+    }
+    throw std::runtime_error("No advertised display mode supports requested scale");
+}
+
 int run(int argc, wchar_t** argv) {
+    if (argc == 2 && std::wstring(argv[1]) == L"resolution") {
+        const auto mode = current_mode();
+        printf("%lu %lu\n", mode.dmPelsWidth, mode.dmPelsHeight);
+        return 0;
+    }
+    if (argc == 4 && std::wstring(argv[1]) == L"set-resolution") {
+        if (!change_resolution(std::stoul(argv[2]), std::stoul(argv[3])))
+            throw std::runtime_error("Could not restore display resolution");
+        return 0;
+    }
+    if (argc == 3 && std::wstring(argv[1]) == L"prepare-resolution") {
+        prepare_resolution(std::stoi(argv[2]));
+        return 0;
+    }
     const auto source = single_source();
     const auto info = query(source);
     const int current = scales[-info.minimum+info.current];
