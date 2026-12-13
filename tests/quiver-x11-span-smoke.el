@@ -328,6 +328,10 @@
                (quiver-span-retry stage)
              (quiver-span-check-layout 'hidden)
              (quiver-span-check-sibling)
+             ;; Inspect the actual X window, not only the adapter's
+             ;; cleared acknowledgement fields.
+             (quiver-span-run "python3" "tests/quiver-x11-span-pixels.py"
+                              quiver-span-output "--hidden" "expanded")
              (quiver-span-shot (format "hidden/overlay-%d"
                                        (1+ quiver-span-restore-count)))
              (quiver-span-layout 'expanded)
