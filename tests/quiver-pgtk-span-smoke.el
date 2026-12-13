@@ -229,6 +229,15 @@
     (quiver-pgtk-span-view third 1 1)
     (quiver-pgtk-span-layout 'expanded)
     (quiver-pgtk-span-park-pointer)
+    ;; The first physical click dismisses Emacs' startup echo-area
+    ;; message. Remove it before the baseline, and suppress subsequent
+    ;; transient messages in this disposable test process. Diagnostics
+    ;; use external-debugging-output, not the echo area. Keep the entire
+    ;; output in the pixel comparisons, including the minibuffer.
+    (let ((inhibit-message nil))
+      (message nil))
+    (setq inhibit-message t)
+    (redisplay t)
     (quiver-pgtk-span-next 'sibling-baseline)))
 
 (defun quiver-pgtk-span-draw-sibling ()
