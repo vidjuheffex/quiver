@@ -106,88 +106,29 @@ static bool intersect(Box a, Box b, XRectangle *out)
     return true;
 }
 
-/* The XRender damage path in Picom/Xvfb can corrupt a window after an
- * ARGB sibling changes geometry or stacking. In a spanning clip, the
- * native GTK scrollbar is itself a mapped InputOutput descendant of
- * Emacs' inner window. Damaging only the root-level WM ancestor misses
- * that drawable. Notify the affected editor subtree as well as mapped
- * root siblings. Collect intersecting regions before sending damage,
- * deepest editor children first, then root siblings bottom-to-top.
- * Never clear, write, read back, resize or raise foreign drawables.
+/* The XRender damage path in Picom/Xvfb can leave an opaque black
+ * rectangle on a covering window after an ARGB sibling restacks.
+ * A notification on the overlay alone does not repair this.  Notify
+ * mapped root children that intersect its OLD or NEW bounds, in
+ * bottom-to-top order.  Only Damage regions are changed: no foreign
+ * drawable is cleared, read back, written, or resized.  Do this on
+ * actual surface transitions, never on steady-state timer ticks.
  *
- * Limit subtree traversal to the actual editor, and bound it independently
- * of the number of GTK children. This is a transition repair, not a
- * steady-state polling or repaint loop. */
-typedef struct { Window id; XRectangle rs[2]; int count; } Notice;
-#define MAX_EDITOR_DAMAGE_NODES 256
-#define MAX_EDITOR_DAMAGE_DEPTH 8
-
-static Notice damage_notice(Window id, Box bounds, Box before, Box after)
-{
-    Notice notice = {.id=id};
-    if (intersect(before, bounds, &notice.rs[notice.count])) ++notice.count;
-    if (intersect(after, bounds, &notice.rs[notice.count])) ++notice.count;
-    return notice;
-}
-
-static void collect_editor_damage(Window id, Box before, Box after,
-                                  Notice *notices, unsigned int *used,
-                                  unsigned int *budget, unsigned int depth)
-{
-    if (!*budget || depth > MAX_EDITOR_DAMAGE_DEPTH) return;
-    --*budget;
-    XWindowAttributes attrs;
-    int x, y;
-    Window unused;
-    if (!XGetWindowAttributes(state.dpy, id, &attrs) ||
-        attrs.class != InputOutput || attrs.map_state != IsViewable ||
-        !XTranslateCoordinates(state.dpy, id, state.root, 0, 0, &x, &y, &unused))
-        return;
-    Box bounds = {x, y, attrs.width, attrs.height};
-    Notice notice = damage_notice(id, bounds, before, after);
-    if (!notice.count) return;
-
-    Window root, parent, *children = NULL;
-    unsigned int n = 0;
-    if (depth < MAX_EDITOR_DAMAGE_DEPTH &&
-        XQueryTree(state.dpy, id, &root, &parent, &children, &n)) {
-        for (unsigned int i = 0; i < n && *budget; ++i)
-            collect_editor_damage(children[i], before, after, notices,
-                                  used, budget, depth+1);
-    }
-    if (children) XFree(children);
-    notices[(*used)++] = notice;
-}
-
-static void send_damage(Notice *notice)
-{
-    XserverRegion region = XFixesCreateRegion(state.dpy, notice->rs, notice->count);
-    if (region) {
-        XDamageAdd(state.dpy, notice->id, region);
-        XFixesDestroyRegion(state.dpy, region);
-    }
-}
-
+ * Collect the intersections before issuing the damage requests so
+ * the compositor receives the overlapping regions together. */
 static void damage_transition(Box before, Box after)
 {
     if (!state.cm_owner ||
         XGetSelectionOwner(state.dpy, state.cm_atom) != state.cm_owner)
         return;
-
-    Notice editor[MAX_EDITOR_DAMAGE_NODES];
-    unsigned int editor_used = 0, budget = MAX_EDITOR_DAMAGE_NODES;
-    collect_editor_damage(state.parent, before, after, editor,
-                          &editor_used, &budget, 0);
-
     Window root, parent, *children = NULL;
     unsigned int n = 0;
-    if (!XQueryTree(state.dpy, state.root, &root, &parent, &children, &n)) {
-        sync_ok();
+    if (!XQueryTree(state.dpy, state.root, &root, &parent, &children, &n))
         return;
-    }
+    typedef struct { Window id; XRectangle rs[2]; int count; } Notice;
     Notice *notices = n ? calloc(n, sizeof(*notices)) : NULL;
     unsigned int used = 0;
-    if (n && !notices) { XFree(children); sync_ok(); return; }
+    if (n && !notices) { XFree(children); return; }
     for (unsigned int i = 0; i < n; ++i) {
         XWindowAttributes attrs;
         if (!XGetWindowAttributes(state.dpy, children[i], &attrs) ||
@@ -195,32 +136,24 @@ static void damage_transition(Box before, Box after)
             continue;
         Box b = {attrs.x+attrs.border_width, attrs.y+attrs.border_width,
                  attrs.width, attrs.height};
-        Notice notice = damage_notice(children[i], b, before, after);
+        Notice notice = {.id=children[i]};
+        if (intersect(before, b, &notice.rs[notice.count])) ++notice.count;
+        if (intersect(after, b, &notice.rs[notice.count])) ++notice.count;
         if (notice.count) notices[used++] = notice;
     }
     if (children) XFree(children);
-    for (unsigned int i = 0; i < editor_used; ++i)
-        send_damage(&editor[i]);
-    for (unsigned int i = 0; i < used; ++i)
-        send_damage(&notices[i]);
+    for (unsigned int i = 0; i < used; ++i) {
+        Notice *notice = &notices[i];
+        XserverRegion region = XFixesCreateRegion(state.dpy, notice->rs, notice->count);
+        if (region) {
+            XDamageAdd(state.dpy, notice->id, region);
+            XFixesDestroyRegion(state.dpy, region);
+        }
+    }
     free(notices);
-    /* A window can disappear between collection and notification.
+    /* A sibling can disappear between the queries and notification.
        Best-effort damage is confined to the helper's X connection. */
     sync_ok();
-}
-
-/* A temporarily invisible drawing retains its native window and empty
- * input shape. Unlike destruction, unmapping does not introduce a
- * different root sibling when the endpoints become visible again. */
-static bool hide_surface(void)
-{
-    if (!state.surface || !state.surface_mapped) return true;
-    Box old = surface_box(&state.snapshot);
-    XUnmapWindow(state.dpy, state.surface);
-    if (!sync_ok()) return false;
-    state.surface_mapped = false;
-    damage_transition(old, (Box){0});
-    return true;
 }
 
 static void destroy_surface(void)
@@ -399,13 +332,6 @@ static bool valid_snapshot(Snapshot *s)
 static bool track(void)
 {
     if (!state.surface) return true;
-    if (!state.surface_mapped) {
-        /* A hidden surface does not need an active clip or a viewable
-           frame. Retire if its actual owner has disappeared. */
-        XWindowAttributes attrs;
-        bool exists = XGetWindowAttributes(state.dpy, state.parent, &attrs);
-        return sync_ok() && exists;
-    }
     if (XGetSelectionOwner(state.dpy, state.cm_atom) != state.cm_owner) {
         fprintf(stderr, "Quiver ARGB helper: compositor changed\n");
         return false;
@@ -562,18 +488,15 @@ static bool draw_surface(const Draw *d)
        Keep the existing surface and empty input shape for a live update.
        Change its background before resizing, clear only our own drawable,
        and notify damage over the old and new bounds after the update.
-       Hide unmaps the surface without discarding its identity.
-       Explicit retirement and connection loss still destroy it. */
-    if (state.surface) {
-        bool was_mapped = state.surface_mapped;
-        Box previous = surface_box(&state.snapshot);
-        Box old = was_mapped ? previous : (Box){0};
+       Hiding, retiring and connection loss still destroy the surface. */
+    if (state.surface && state.surface_mapped) {
+        Box old = surface_box(&state.snapshot);
         Window owner = s.chain[s.count-1].id;
         XSetWindowBackgroundPixmap(state.dpy, state.surface, pixmap);
         XFreePixmap(state.dpy, pixmap);
-        if (s.chain[0].x+d->x != previous.x ||
-            s.chain[0].y+d->y != previous.y ||
-            d->width != previous.width || d->height != previous.height)
+        if (s.chain[0].x+d->x != old.x ||
+            s.chain[0].y+d->y != old.y ||
+            d->width != old.width || d->height != old.height)
             XMoveResizeWindow(state.dpy, state.surface,
                               s.chain[0].x+d->x, s.chain[0].y+d->y,
                               d->width, d->height);
@@ -586,14 +509,6 @@ static bool draw_surface(const Draw *d)
         state.draw=*d;
         state.snapshot=s;
         if (!restack(&s,false)) return false;
-        if (!was_mapped) {
-            XMapWindow(state.dpy, state.surface);
-            if (!sync_ok()) return false;
-            state.surface_mapped = true;
-            /* Mapping need not change stacking. Avoid forcing another
-               ConfigureWindow across an already-correct sibling group. */
-            if (!restack(&s,false)) return false;
-        }
         damage_transition(old, surface_box(&s));
         printf("drawn %lu %lu %d %d\n",d->serial,state.surface,s.chain[0].x,s.chain[0].y);
         fflush(stdout);
@@ -626,10 +541,8 @@ static bool draw_surface(const Draw *d)
        windows.  The event loop corrects actual WM restacks independently. */
     if (!restack(&s,true)) return false;
     XMapWindow(state.dpy,state.surface);
-    if (!sync_ok()) return false;
     state.surface_mapped = true;
-    if (!restack(&s,false)) return false;
-    damage_transition((Box){0}, surface_box(&s));
+    if (!restack(&s,true)) return false;
     printf("drawn %lu %lu %d %d\n",d->serial,state.surface,s.chain[0].x,s.chain[0].y);
     fflush(stdout);
     return true;
@@ -660,7 +573,7 @@ static bool command(char *line)
     if (!parse_uint(&p,UINT_MAX,&seq)) return false;
     if (*line=='H') {
         if (*p) return false;
-        if (!hide_surface()) return false;
+        destroy_surface();
         printf("hidden %lu\n",seq); fflush(stdout);
         return true;
     }
@@ -684,7 +597,7 @@ static bool command(char *line)
                 fabs(d.curves[i][j])>4*MAX_DIM) return false;
     if (*p) return false;
     if (!n || d.style[3]==0) {
-        if (!hide_surface()) return false;
+        destroy_surface();
         printf("hidden %lu\n",seq); fflush(stdout);
         return true;
     }

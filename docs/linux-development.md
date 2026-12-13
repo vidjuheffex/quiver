@@ -159,17 +159,60 @@ closes its X connection on EOF or exit and never calls Emacs APIs.
 Geometry changes can retire the helper for the current binding.
 
 The ARGB helper uses XDamage notifications limited to intersections of its
-old/new surface bounds with mapped root siblings and the affected native
-descendants of the Emacs inner window on actual surface changes. Temporary
-hide unmaps the same surface; restore reuses its identity and empty input
-shape. Clear or helper exit destroys it. The descendant notifications
-address the recurring XRender/Picom scrollbar corruption seen in spanning
-tests, without writing to foreign windows. The spanning fixture compares
-each of three hide/restore transitions, rather than treating one successful
-restore as proof that the compositor issue is resolved. CI verifies real Emacs source-over
+old/new surface bounds with mapped root siblings on actual surface changes.
+This fixes the XRender/Picom incremental repaint artifact in our test lab
+without writing to foreign windows. CI verifies real Emacs source-over
 pixels, physical mouse input, movement, overlapping-window occlusion and
 cleanup, as well as the fallback. The synthetic Python probes are
 development tests only, not runtime dependencies.
+
+### Picom XRender incremental-damage limitation
+
+The strict cross-split fixture exposed an intermittent external compositor
+defect in Picom 12.5's XRender incremental-damage backend. The complete native
+scrollbar (16 by 340 pixels in the failing fixture) sometimes becomes black
+after a spanning surface changes visibility. The real Emacs evidence from
+[run 49157396963](https://github.com/vidjuheffex/quiver/actions/runs/49157396963)
+shows:
+
+- All 5,440 opaque scrollbar backing pixels exactly match the unobscured
+  baseline. The redirected ARGB overlay contains the correct 54 opaque
+  cyan stroke pixels over that scrollbar; the other 5,386 pixels are
+  transparent.
+- Independently composing those two buffers produces the original good
+  screenshot, pixel for pixel. The root presentation instead contains
+  5,440 opaque black pixels.
+- Retaining native surfaces, adding descendant damage, and delaying an
+  owner damage notification did not reliably correct the compositor.
+  Those experimental production changes are not retained.
+
+The required spanning pixel checks therefore run on XRender with full
+repaint (`--no-use-damage`) and GLX with incremental damage, in both binary
+and alpha modes, as well as uncomposited binary and fallback. The original
+XRender incremental-damage single-window and independent split tests are
+unchanged. Every spanning run checks actual screen pixels, input, window
+bounds, shrink/hide/restore and three separate restores; no screenshot
+regions or failed assertions are excluded. Full repaint is a reference
+composition strategy, not a claim that incremental XRender has been fixed.
+
+If this artifact appears on a Picom XRender desktop, try the GLX backend
+or set `use-damage = false;` in the user's Picom configuration and restart
+Picom. This can increase repaint cost. Quiver never changes the user's
+compositor settings. The XRender incremental spanning configuration is
+still reproducible as an explicit, strict diagnostic:
+
+```sh
+docker compose -f dev/x11/compose.yaml run --rm \
+  -e QUIVER_COMPOSITOR=1 -e QUIVER_PICOM_BACKEND=xrender \
+  -e QUIVER_PICOM_DAMAGE=1 -e QUIVER_MULTI_RENDERER=alpha \
+  -e QUIVER_PROBE_EXPECT=alpha x11 \
+  bash dev/x11/run-gui.sh bash dev/x11/run-span.sh
+```
+
+Set `QUIVER_PICOM_DAMAGE=0` for the full-repaint reference, or
+`QUIVER_PICOM_BACKEND=glx` for the independent incremental path. A failed
+restoration saves available live backing pixels and root presentation for
+diagnosis; it remains a failure in that diagnostic invocation.
 
 ## Independent split rendering
 

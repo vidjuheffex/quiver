@@ -328,10 +328,11 @@
                (quiver-span-retry stage)
              (quiver-span-check-layout 'hidden)
              (quiver-span-check-sibling)
-             ;; Inspect the actual X window, not only the adapter's
-             ;; cleared acknowledgement fields.
+             ;; The stable renderer may unmap or destroy its native window
+             ;; on hide. In either case no old surface may remain viewable.
              (quiver-span-run "python3" "tests/quiver-x11-span-pixels.py"
-                              quiver-span-output "--hidden" "expanded")
+                              quiver-span-output "--hidden"
+                              (number-to-string (car quiver-span-ids)))
              (quiver-span-shot (format "hidden/overlay-%d"
                                        (1+ quiver-span-restore-count)))
              (quiver-span-layout 'expanded)
@@ -343,14 +344,23 @@
                             (quiver--session-last-geometry quiver-span-session))
                (error "Restoring the viewport changed spanning geometry"))
              (quiver-span-check-sibling)
-             (dolist (key '(:window :worker))
-               (unless (equal (plist-get info key)
-                              (plist-get quiver-span-original-info key))
-                 (error "Hide/restore replaced native ownership: %S -> %S"
-                        quiver-span-original-info info)))
+             ;; A compositor helper may recreate its window after hiding.
+             ;; It must retain the same worker, session and geometry.
+             (unless (equal (plist-get info :worker)
+                            (plist-get quiver-span-original-info :worker))
+               (error "Hide/restore replaced native worker: %S -> %S"
+                      quiver-span-original-info info))
              (push (plist-get info :window) quiver-span-ids)
              (cl-incf quiver-span-restore-count)
              (quiver-span-shot (format "expanded/restored-%d" quiver-span-restore-count))
+             ;; Capture independent X server/pixmap evidence while the
+             ;; failed presentation still exists, without triggering a
+             ;; repair or changing the pixel assertions.
+             (quiver-span-log "%s"
+               (quiver-span-run "python3" "tests/quiver-x11-span-pixels.py"
+                                quiver-span-output "--restore-evidence"
+                                (number-to-string quiver-span-restore-count)
+                                (number-to-string (plist-get info :window))))
              (if (< quiver-span-restore-count 3)
                  (progn
                    (quiver-span-layout 'hidden)
