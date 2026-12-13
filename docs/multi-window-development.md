@@ -1,4 +1,4 @@
-# Multi-window arrows (0.5.0 development)
+# Multi-window arrows (0.5.0 development record)
 
 ## Scope
 
@@ -180,5 +180,18 @@ signals disagree; it detects subsequent genuine focus loss and stops
 when the state settles or mode is disabled. CI retains the original
 physical click and ownership assertions and additionally switches to an
 external X client and back, requiring complete native cleanup and cached
-restoration without provider queries. Full Emacs GUI validation of this
-fix is pending CI.
+restoration without provider queries. The complete Emacs GUI regression passed in all four X11 scenarios.
+
+### Release preparation
+
+PR #27 completed the end-to-end public-scope validation. Its
+[final CI run](https://github.com/vidjuheffex/quiver/actions/runs/49093752336)
+passed all 17 jobs, including genuine X11 application switching and cached
+restoration, background-split worker recovery at all three Windows scales,
+and Wayland semantic split recovery including fractional output. Package
+lint reported zero errors and zero warnings. The macOS native layer and
+module ABI tests passed on both configured Emacs versions. Real NS desktop
+smoke testing remains a maintainer release check. Version 0.5.0 preserves
+the selected-window default and requires a rebuild/restart for updated
+NS/X11/PGTK modules. The historical sections above describe intermediate
+milestones, not current feature restrictions.
