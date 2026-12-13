@@ -479,7 +479,9 @@ do not start a recovery timer."
 A retired controller or session must never clear a newer surface."
   (when (and (eq state quiver--active)
              (eq session quiver--session)
-             (eq session (quiver--controller-renderer state)))
+             (eq session (quiver--controller-renderer state))
+             ;; A successful steady-state repaint needs no semantic snapshot.
+             (or err (not (quiver--controller-native-ready state))))
     (if (not (quiver--binding-current-p state))
         (quiver--dispose)
       (if err
