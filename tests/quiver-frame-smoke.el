@@ -16,6 +16,9 @@
 (defvar quiver-frame-test-rb nil)
 (defvar quiver-frame-test-focus-timer nil)
 (defvar quiver-frame-test-scope-survivor nil)
+(defvar quiver-frame-test-exposure-session nil)
+(defvar quiver-frame-test-exposure-retired nil)
+(defvar quiver-frame-test-exposure-cover nil)
 (defvar quiver-frame-test-deadline nil)
 (defvar quiver-frame-test-output (getenv "QUIVER_PROBE_OUTPUT"))
 (defvar quiver-frame-test-client nil)
@@ -59,8 +62,11 @@
 (defun quiver-frame-test-info (session)
   (funcall (quiver--renderer-inspect (quiver--session-renderer session))))
 
-(defun quiver-frame-test-ready (window)
-  "Return a real acknowledged native drawing with its own frame clip."
+(defun quiver-frame-test-ready (window &optional configured-only)
+  "Return WINDOW's real acknowledged native drawing with its own clip.
+CONFIGURED-ONLY permits a mapped PGTK drawing awaiting its first paint.
+Use this only to check a kiosk-occluded frame before actually exposing it;
+all final paint checks must use the ordinary, strict readiness predicate."
   (when-let* ((session (quiver-visible-test-ready window)))
     (let* ((info (quiver-frame-test-info session))
            (frame (window-frame window))
@@ -70,7 +76,8 @@
                  (pcase (window-system frame)
                    ('pgtk (and (plist-get info :bound) (plist-get info :active)
                                (plist-get info :mapped)
-                               (> (plist-get info :paints) 0)))
+                               (or configured-only
+                                   (> (plist-get info :paints) 0))))
                    ('ns (and (plist-get info :bound) (plist-get info :attached)
                              (= 1 (plist-get info :curves))
                              (= (aref clip 2) (plist-get info :clip-width))
@@ -83,9 +90,9 @@
                               (> (or (plist-get info :window) 0) 0)))))
         session))))
 
-(defun quiver-frame-test-pair ()
-  (let ((a (quiver-frame-test-ready quiver-frame-test-wa))
-        (b (quiver-frame-test-ready quiver-frame-test-wb)))
+(defun quiver-frame-test-pair (&optional configured-only)
+  (let ((a (quiver-frame-test-ready quiver-frame-test-wa configured-only))
+        (b (quiver-frame-test-ready quiver-frame-test-wb configured-only)))
     (when (and a b)
       (unless (and (= 2 (length quiver--sessions)) (= 2 (length quiver--controllers))
                    (not (eq (quiver--session-renderer a) (quiver--session-renderer b))))
@@ -95,6 +102,42 @@
                      (plist-get (quiver-frame-test-info b) :window))
           (error "Frames share a native surface")))
       (list a b))))
+
+(defun quiver-frame-test-kiosk-p ()
+  "Whether this lab uses Weston's explicitly fullscreen kiosk shell."
+  (and (eq window-system 'pgtk)
+       (equal (getenv "QUIVER_WAYLAND_COMPOSITOR") "weston")))
+
+(defun quiver-frame-test-expose-kiosk-peer (pair)
+  "Check PAIR's restored owner, then expose it by deleting its cover.
+The Weston kiosk shell forces both top-level windows to fill the output.
+The newly restored background layer can be configured and mapped without
+receiving a GTK draw callback.  Verify that it owns the accepted binding
+before deleting the covering frame, then require that exact same native
+session to paint on exposure.  This is the final independent-frame
+deletion test, not an exception to the paint requirement."
+  (let* ((cover quiver-frame-test-scope-survivor)
+         (peer (if (eq cover (car pair)) (cadr pair) (car pair)))
+         (cover-window (quiver--session-window cover))
+         (peer-window (quiver--session-window peer))
+         (cover-frame (window-frame cover-window)))
+    (quiver-frame-test-assert-owner cover-window cover)
+    (quiver-frame-test-assert-owner peer-window peer)
+    (unless (and (eq cover (quiver-frame-test-ready cover-window))
+                 (eq peer (quiver-frame-test-ready peer-window t))
+                 (= 0 (plist-get (quiver-frame-test-info peer) :paints))
+                 (eq t (frame-focus-state cover-frame)))
+      (error "Expected a painted kiosk cover and configured occluded peer: %S"
+             (quiver-frame-test-state)))
+    (quiver-frame-test-assert-requests)
+    (setq quiver-frame-test-exposure-session peer
+          quiver-frame-test-exposure-retired cover
+          quiver-frame-test-exposure-cover cover-frame)
+    (quiver-frame-test-log
+     "Weston kiosk: restored peer configured behind its painted cover; exposing it for mandatory paint verification")
+    (quiver-frame-test-shot "scope-restored-configured")
+    (delete-frame cover-frame)
+    (quiver-frame-test-next 'kiosk-exposed)))
 
 (defun quiver-frame-test-requests (spec)
   (with-current-buffer (car spec) quiver--requests))
@@ -236,7 +279,10 @@
     (delete-process quiver-frame-test-client))
   (dolist (spec (list quiver-frame-test-shared quiver-frame-test-other))
     (when spec (quiver-visible-test-disable (car spec))))
-  (when (and quiver-frame-test-b (frame-live-p quiver-frame-test-b))
+  ;; The kiosk exposure check may delete A instead of B.  Do not
+  ;; attempt to delete the last live frame during fixture cleanup.
+  (when (and quiver-frame-test-a (frame-live-p quiver-frame-test-a)
+             quiver-frame-test-b (frame-live-p quiver-frame-test-b))
     (delete-frame quiver-frame-test-b))
   (advice-remove 'quiver--release-controller #'quiver-frame-test-trace-retirement)
   (setq quiver-frame-scope 'selected quiver-connection-scope 'window
@@ -446,25 +492,62 @@
              (quiver--observe)
              (quiver-frame-test-next 'scope-both))))
         ('scope-both
-         (let ((pair (quiver-frame-test-pair)))
-           (if (not pair) (quiver-frame-test-retry stage)
-             (unless (memq quiver-frame-test-scope-survivor pair)
-               (error "Restoring frame scope replaced the surviving owner"))
+         (let* ((painted (quiver-frame-test-pair))
+                ;; Only the kiosk-shell lab needs deferred exposure.
+                ;; Keep all ownership/geometry checks for the configured
+                ;; pair; require its actual first paint before success.
+                (configured (and (not painted)
+                                 (quiver-frame-test-kiosk-p)
+                                 (quiver-frame-test-pair t)))
+                (pair (or painted configured)))
+           (cond
+            ((not pair) (quiver-frame-test-retry stage))
+            ((not (memq quiver-frame-test-scope-survivor pair))
+             (error "Restoring frame scope replaced the surviving owner"))
+            ((and configured
+                  (not (eq quiver-frame-test-scope-survivor
+                           (quiver-frame-test-ready
+                            (quiver--session-window quiver-frame-test-scope-survivor)))))
+             (quiver-frame-test-retry stage))
+            (t
              (quiver-frame-test-assert-requests)
              (setq quiver-frame-test-sa (car pair)
                    quiver-frame-test-sb (cadr pair))
-             (pcase window-system
-               ('x
-                (setq quiver-frame-test-client
-                      (make-process :name "quiver-frame-external" :buffer nil
-                                    :command '("xmessage" "-title" "Quiver external frame focus"
-                                               "-geometry" "200x80+1100+30" "External focus")
-                                    :noquery t))
-                (quiver-frame-test-next 'external))
-               ('w32
-                (quiver-frame-test-win32-evidence pair)
-                (quiver-frame-test-next 'win32-focus-lost))
-               (_ (quiver-frame-test-next 'delete))))))
+             (if configured
+                 (quiver-frame-test-expose-kiosk-peer pair)
+               (pcase window-system
+                 ('x
+                  (setq quiver-frame-test-client
+                        (make-process :name "quiver-frame-external" :buffer nil
+                                      :command '("xmessage" "-title" "Quiver external frame focus"
+                                                 "-geometry" "200x80+1100+30" "External focus")
+                                      :noquery t))
+                  (quiver-frame-test-next 'external))
+                 ('w32
+                  (quiver-frame-test-win32-evidence pair)
+                  (quiver-frame-test-next 'win32-focus-lost))
+                 (_ (quiver-frame-test-next 'delete))))))))
+        ('kiosk-exposed
+         (let* ((session quiver-frame-test-exposure-session)
+                (window (quiver--session-window session)))
+           (quiver-frame-test-assert-owner window session)
+           (if (not (and (eq session (quiver-frame-test-ready window))
+                         (eq t (frame-focus-state (window-frame window)))))
+               (quiver-frame-test-retry stage)
+             (quiver-frame-test-assert-requests)
+             (unless (and (not (frame-live-p quiver-frame-test-exposure-cover))
+                          (not (quiver--session-owned-p quiver-frame-test-exposure-retired))
+                          (not (plist-get
+                                (quiver-frame-test-info quiver-frame-test-exposure-retired)
+                                :bound))
+                          (= 1 (length quiver--sessions))
+                          (= 1 (length quiver--controllers)))
+               (error "Kiosk cover deletion retained stale native or semantic ownership"))
+             (quiver-frame-test-shot "scope-restored-exposed")
+             (quiver-frame-test-log
+              "Weston kiosk: the exact restored native session painted after cover deletion (%d callbacks), with no new provider request"
+              (plist-get (quiver-frame-test-info session) :paints))
+             (quiver-frame-test-finish))))
         ('win32-focus-lost
          ;; The Python harness checks the real HWNDs, activates an
          ;; external process, and waits for this retirement marker before
