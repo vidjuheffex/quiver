@@ -845,7 +845,8 @@
                (lambda (&rest _) obstacles)))
       (let* ((first (quiver--route-in-session session source targets edges 24))
              (elapsed (* 1000.0 (- (float-time) start)))
-             (evaluations quiver--routing-evaluations))
+             (evaluations quiver--routing-evaluations)
+             (first-evaluations evaluations))
         (should (= 24 (length first)))
         (should (> evaluations 0))
         (should (<= evaluations (* quiver--routing-optimized-limit
@@ -863,7 +864,7 @@
         (should (> quiver--routing-evaluations evaluations))
         (should (<= (length (quiver--session-route-cache session)) 2))
         (message "Bounded dense routing: %d candidate evaluations, %.2f ms; unchanged input reused"
-                 evaluations elapsed)))))
+                 first-evaluations elapsed)))))
 
 (ert-deftest quiver-obstacle-routing-samples-actual-glyphs-with-bounded-probes ()
   (save-window-excursion

@@ -847,7 +847,7 @@ invent glyph extents for characters without a real displayed position."
                    (unless (memq (char-after position) '(32 9 10 13))
                      (when-let* ((glyph (quiver--glyph position window)))
                        (let* ((gx (nth 0 glyph)) (gy (nth 1 glyph))
-                              (rect (list (+ x gx) (+ y gy)
+                              (rect (list (+ x (max 0 gx)) (+ y (max 0 gy))
                                           (+ x (min width (+ gx (nth 2 glyph))))
                                           (+ y (min height (+ gy (nth 3 glyph)))))))
                          (when-let* ((clipped (quiver--clip-obstacle rect edges)))
