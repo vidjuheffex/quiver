@@ -115,6 +115,8 @@
                (vertical-scroll-bars . nil) (horizontal-scroll-bars . nil)
                (cursor-type . nil) (background-color . "#20242c")
                (foreground-color . "#eeeeee")))
+        (when (> (string-to-number (or (getenv "QUIVER_PROBE_SCALE") "100")) 100)
+          (set-frame-size nil 58 20))
         (set-face-foreground 'quiver-stroke "#00ffff")
         (setq quiver-win32-buffer (get-buffer-create "*Quiver Win32 fixture*")
               quiver-line-width 3.0 quiver-opacity 0.65)

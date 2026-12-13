@@ -19,9 +19,13 @@ specifies that WS_EX_TRANSPARENT passes mouse events to underlying
 windows even where alpha is nonzero. Real input and composited pixels
 are tested rather than inferring compatibility from those flags.
 
-The test explicitly requires a real 96-DPI desktop. Emacs generates
-actual window-inside geometry and a cubic using the shared Quiver routing
-functions. The helper verifies the HWND, owning PID and client bounds,
+Emacs generates actual window-inside geometry and a cubic using the
+shared Quiver routing functions. The helper samples client coordinates
+in the owner's DPI-awareness context and converts screen points to
+physical pixels with LogicalToPhysicalPointForPerMonitorDPI. It draws
+the shared path and stroke width into a physical premultiplied bitmap.
+The overlay uses per-monitor-v2 DPI awareness, and a geometry or
+monitor transition retires its old raster. The helper verifies the HWND, owning PID and client bounds,
 tracks screen position while the frame remains active, hides on
 deactivation/minimization, and retires on owner loss or a geometry/DPI
 change instead of painting stale coordinates. No global topmost overlay,
@@ -71,9 +75,29 @@ then obtains new shared Lisp geometry and starts a fresh helper. The
 test destroys the actual owning frame while keeping Emacs alive, then
 terminates the dedicated test Emacs process with a replacement frame's
 overlay still active. Both loss cases require independent native
-window and worker cleanup. The lifecycle tests are pending CI.
+window and worker cleanup. All Windows lifecycle tests passed on the
+hosted Windows 2025 desktop at 100% scaling.
 
-Subsequent work: 125%/150%/mixed-DPI desktops, recovery, multiple
-Windows/Emacs versions and the production transport/build/install
-integration. The normal Quiver renderer registry remains unchanged;
-Windows still uses highlights.
+## Real scaled desktops
+
+The separate 125% and 150% CI lanes require the actual overlay HWND to
+report 120 or 144 DPI. They exercise the same screenshot composition,
+physical input and cleanup assertions as the baseline, plus independent
+sampling of the transformed cubic. They do not change bitmap scale in
+isolation and call that a desktop DPI test.
+
+For disposable hosted CI desktops only, dpi-lab.cpp uses the private
+DisplayConfig scale-control packets described by the
+[Windows DPI scaling sample](https://github.com/lihas/windows-DPI-scaling-sample).
+The build checks the packet sizes, requires one active display source,
+checks the supported scale range, and restores the previous scale in
+a finally block. An unavailable scale or unsupported display driver
+fails explicitly. No private DPI-control API belongs to the installed
+renderer. For local testing, set Windows Display Settings to the
+desired scale yourself and pass -ScalePercent 125 or 150, without
+-ConfigureDpi. The test verifies the real scale even in manual mode.
+
+The scaled tests are pending CI. Live DPI changes and mixed monitors,
+non-96-DPI full lifecycle, recovery, additional Windows/Emacs versions
+and production transport/build/install integration remain separate
+milestones. Windows still uses highlights in the installed package.

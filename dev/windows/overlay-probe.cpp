@@ -26,6 +26,16 @@
 
 namespace {
 using namespace Gdiplus;
+struct ClientGeometry {
+    RECT logical{};
+    RECT physical{};
+    POINT clip_origin{};
+    SIZE clip_size{};
+    UINT owner_dpi = 0;
+    DPI_AWARENESS awareness = DPI_AWARENESS_INVALID;
+    HMONITOR monitor = nullptr;
+};
+
 struct Surface {
     HWND owner = nullptr;
     HWND overlay = nullptr;
@@ -35,9 +45,11 @@ struct Surface {
     HBITMAP dib = nullptr;
     HGDIOBJ old_bitmap = nullptr;
     void* pixels = nullptr;
-    RECT original_client{};
+    ClientGeometry original{};
     POINT position{};
-    int x = 0, y = 0, width = 0, height = 0;
+    int x = 0, y = 0, logical_width = 0, logical_height = 0;
+    int width = 0, height = 0;
+    UINT overlay_dpi = 0;
     bool visible = false;
 
     ~Surface() {
@@ -79,11 +91,54 @@ bool parent_alive(const Surface& s) {
            GetWindowThreadProcessId(s.owner, &pid) && pid == s.pid;
 }
 
+// Emacs supplies client-local pixels in its own DPI-awareness context.
+// Obtain its logical screen points in that same context, then explicitly
+// map them to the physical pixels used by the PMv2 helper and its DIB.
+bool sample_geometry(const Surface& s, ClientGeometry& result) {
+    auto context = GetWindowDpiAwarenessContext(s.owner);
+    if (!context) return false;
+    result.awareness = GetAwarenessFromDpiAwarenessContext(context);
+    result.owner_dpi = GetDpiForWindow(s.owner);
+    result.monitor = MonitorFromWindow(s.owner, MONITOR_DEFAULTTONEAREST);
+    if (!result.owner_dpi || !result.monitor ||
+        result.awareness == DPI_AWARENESS_INVALID) return false;
+
+    auto previous = SetThreadDpiAwarenessContext(context);
+    if (!previous) return false;
+    RECT client{};
+    bool ok = GetClientRect(s.owner, &client) != FALSE;
+    POINT points[] = {{0, 0}, {client.right, client.bottom},
+                      {s.x, s.y}, {s.x+s.logical_width, s.y+s.logical_height}};
+    if (ok) {
+        for (auto& point : points) {
+            if (!ClientToScreen(s.owner, &point)) { ok = false; break; }
+        }
+    }
+    if (!SetThreadDpiAwarenessContext(previous)) return false;
+    if (!ok || client.right <= 0 || client.bottom <= 0) return false;
+    for (auto& point : points) {
+        if (!LogicalToPhysicalPointForPerMonitorDPI(s.owner, &point)) return false;
+    }
+    result.logical = client;
+    result.physical = {points[0].x, points[0].y, points[1].x, points[1].y};
+    result.clip_origin = points[2];
+    result.clip_size = {points[3].x-points[2].x, points[3].y-points[2].y};
+    return result.physical.right > result.physical.left &&
+           result.physical.bottom > result.physical.top &&
+           result.clip_size.cx > 0 && result.clip_size.cy > 0;
+}
+
 // No global topmost style. The popup is owned by the real frame,
 // cannot activate, and is transparent even over nonzero-alpha pixels.
 LRESULT CALLBACK overlay_proc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_NCHITTEST) return HTTRANSPARENT;
     if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (message == WM_DPICHANGED) {
+        ShowWindow(window, SW_HIDE);
+        fprintf(stderr, "retired: overlay DPI changed\n");
+        PostQuitMessage(0);
+        return 0;
+    }
     if (message == WM_DESTROY) { PostQuitMessage(0); return 0; }
     return DefWindowProcW(window, message, wp, lp);
 }
@@ -98,20 +153,31 @@ bool sync_window(Surface& s) {
         fprintf(stderr, "retired: frame or owner process lost\n");
         return false;
     }
-    if (GetDpiForWindow(s.owner) != 96) {
-        fprintf(stderr, "retired: DPI changed\n");
-        return false;
-    }
-    RECT client{};
-    if (!GetClientRect(s.owner, &client)) return false;
-    // This first probe tracks movement but retires rather than drawing
-    // stale glyph geometry after any size or DPI change.
+    // Minimized windows can temporarily report a different location or
+    // monitor. Never sample or paint that transient geometry.
     if (!IsWindowVisible(s.owner) || IsIconic(s.owner)) {
         hide(s);
         return true;
     }
-    if (client.right != s.original_client.right ||
-        client.bottom != s.original_client.bottom) {
+    ClientGeometry current{};
+    if (!sample_geometry(s, current)) {
+        fprintf(stderr, "retired: client geometry unavailable\n");
+        return false;
+    }
+    if (current.owner_dpi != s.original.owner_dpi ||
+        current.awareness != s.original.awareness ||
+        current.monitor != s.original.monitor ||
+        GetDpiForWindow(s.overlay) != s.overlay_dpi) {
+        fprintf(stderr, "retired: DPI or monitor changed\n");
+        return false;
+    }
+    if (current.logical.right != s.original.logical.right ||
+        current.logical.bottom != s.original.logical.bottom ||
+        current.physical.right-current.physical.left !=
+            s.original.physical.right-s.original.physical.left ||
+        current.physical.bottom-current.physical.top !=
+            s.original.physical.bottom-s.original.physical.top ||
+        current.clip_size.cx != s.width || current.clip_size.cy != s.height) {
         fprintf(stderr, "retired: client size changed\n");
         return false;
     }
@@ -119,8 +185,7 @@ bool sync_window(Surface& s) {
         hide(s);
         return true;
     }
-    POINT destination{s.x, s.y};
-    if (!ClientToScreen(s.owner, &destination)) return false;
+    POINT destination = current.clip_origin;
     if (!s.visible || destination.x != s.position.x || destination.y != s.position.y) {
         POINT source{0, 0};
         SIZE size{s.width, s.height};
@@ -158,6 +223,9 @@ void draw(Surface& s, const std::array<double, 8>& a,
         Graphics graphics(&bitmap);
         gdip(graphics.GetLastStatus(), "Graphics");
         gdip(graphics.SetPageUnit(UnitPixel), "SetPageUnit");
+        gdip(graphics.ScaleTransform(static_cast<REAL>(s.width)/s.logical_width,
+                                     static_cast<REAL>(s.height)/s.logical_height),
+             "ScaleTransform");
         gdip(graphics.SetSmoothingMode(SmoothingModeAntiAlias), "SetSmoothingMode");
         gdip(graphics.SetCompositingMode(CompositingModeSourceOver), "SetCompositingMode");
         auto channel = [](double v) { return static_cast<BYTE>(std::lround(v * 255)); };
@@ -248,19 +316,23 @@ int run(int argc, wchar_t** argv) {
     s.owner = reinterpret_cast<HWND>(static_cast<uintptr_t>(std::stoull(argv[1])));
     s.pid = static_cast<DWORD>(std::stoul(argv[2]));
     s.x = std::stoi(argv[3]); s.y = std::stoi(argv[4]);
-    s.width = std::stoi(argv[5]); s.height = std::stoi(argv[6]);
-    if (s.x < 0 || s.y < 0 || s.width <= 0 || s.height <= 0 ||
-        s.width > 8192 || s.height > 8192 ||
-        static_cast<int64_t>(s.width) * s.height > 16000000)
+    s.logical_width = std::stoi(argv[5]); s.logical_height = std::stoi(argv[6]);
+    if (s.x < 0 || s.y < 0 || s.x > 32768 || s.y > 32768 ||
+        s.logical_width <= 0 || s.logical_height <= 0 ||
+        s.logical_width > 8192 || s.logical_height > 8192)
         throw std::runtime_error("Invalid or oversized clip");
     s.owner_process = OpenProcess(SYNCHRONIZE, FALSE, s.pid);
     check(s.owner_process != nullptr && parent_alive(s), "Invalid frame owner/PID");
     check(GetAncestor(s.owner, GA_ROOT) == s.owner, "Expected top-level frame");
-    check(GetDpiForWindow(s.owner) == 96, "Probe requires real 96-DPI desktop");
-    check(GetClientRect(s.owner, &s.original_client) != FALSE, "GetClientRect");
-    if (s.x > s.original_client.right - s.width ||
-        s.y > s.original_client.bottom - s.height)
+    check(sample_geometry(s, s.original), "Sample owner client geometry");
+    if (s.x > s.original.logical.right - s.logical_width ||
+        s.y > s.original.logical.bottom - s.logical_height)
         throw std::runtime_error("Clip exceeds frame client bounds");
+    s.width = s.original.clip_size.cx;
+    s.height = s.original.clip_size.cy;
+    if (s.width <= 0 || s.height <= 0 || s.width > 8192 || s.height > 8192 ||
+        static_cast<int64_t>(s.width) * s.height > 16000000)
+        throw std::runtime_error("Invalid physical raster dimensions");
     std::array<double, 8> curve{};
     std::array<double, 5> style{};
     for (size_t i = 0; i < curve.size(); ++i) {
@@ -283,10 +355,17 @@ int run(int argc, wchar_t** argv) {
     s.overlay = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT |
                                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                                wc.lpszClassName, L"Quiver development overlay",
-                               WS_POPUP, 0, 0, s.width, s.height, s.owner,
+                               WS_POPUP, s.original.clip_origin.x, s.original.clip_origin.y,
+                               s.width, s.height, s.owner,
                                nullptr, wc.hInstance, nullptr);
     check(s.overlay != nullptr, "CreateWindowEx");
     check(GetWindow(s.overlay, GW_OWNER) == s.owner, "Unexpected popup owner");
+    s.overlay_dpi = GetDpiForWindow(s.overlay);
+    check(s.overlay_dpi != 0, "GetDpiForWindow overlay");
+    printf("dpi owner=%u awareness=%d overlay=%u logical=%dx%d physical=%dx%d\n",
+           s.original.owner_dpi, static_cast<int>(s.original.awareness), s.overlay_dpi,
+           s.logical_width, s.logical_height, s.width, s.height);
+    fflush(stdout);
     draw(s, curve, style);
     check(sync_window(s) && s.visible, "Frame is not active at initial draw");
     {

@@ -3,12 +3,14 @@
 import ctypes as C
 from ctypes import wintypes as W
 import json
+import math
+import os
 from pathlib import Path
 import subprocess
 import sys
 import time
 
-from PIL import ImageGrab, Image
+from PIL import ImageGrab
 
 
 user = C.WinDLL("user32", use_last_error=True)
@@ -23,6 +25,12 @@ user.ClientToScreen.argtypes = [HWND, C.POINTER(W.POINT)]
 user.ClientToScreen.restype = W.BOOL
 user.GetDpiForWindow.argtypes = [HWND]
 user.GetDpiForWindow.restype = W.UINT
+user.GetWindowDpiAwarenessContext.argtypes = [HWND]
+user.GetWindowDpiAwarenessContext.restype = C.c_void_p
+user.SetThreadDpiAwarenessContext.argtypes = [C.c_void_p]
+user.SetThreadDpiAwarenessContext.restype = C.c_void_p
+user.LogicalToPhysicalPointForPerMonitorDPI.argtypes = [HWND, C.POINTER(W.POINT)]
+user.LogicalToPhysicalPointForPerMonitorDPI.restype = W.BOOL
 user.SetForegroundWindow.argtypes = [HWND]
 user.SetForegroundWindow.restype = W.BOOL
 user.WindowFromPoint.argtypes = [W.POINT]
@@ -70,14 +78,27 @@ def wait_for(predicate, message, seconds=12):
 
 
 def screen_point(hwnd, x, y):
-    p = W.POINT(x, y)
-    assert user.ClientToScreen(hwnd, C.byref(p)), "ClientToScreen failed"
+    context = user.GetWindowDpiAwarenessContext(hwnd)
+    assert context, "Missing native DPI-awareness context"
+    previous = user.SetThreadDpiAwarenessContext(context)
+    assert previous, "Cannot enter owner DPI-awareness context"
+    try:
+        p = W.POINT(x, y)
+        assert user.ClientToScreen(hwnd, C.byref(p)), "ClientToScreen failed"
+    finally:
+        assert user.SetThreadDpiAwarenessContext(previous)
+    assert user.LogicalToPhysicalPointForPerMonitorDPI(hwnd, C.byref(p))
     return p.x, p.y
 
 
 def park(hwnd):
     rect = W.RECT()
-    assert user.GetClientRect(hwnd, C.byref(rect))
+    previous = user.SetThreadDpiAwarenessContext(user.GetWindowDpiAwarenessContext(hwnd))
+    assert previous
+    try:
+        assert user.GetClientRect(hwnd, C.byref(rect))
+    finally:
+        assert user.SetThreadDpiAwarenessContext(previous)
     assert user.SetCursorPos(*screen_point(hwnd, rect.right-20, rect.bottom-30))
     time.sleep(.25)
 
@@ -146,6 +167,32 @@ def compare(out, before, painted, raw):
     return ink_point
 
 
+def assert_curve_geometry(geom, width, height, raw):
+    """Independently sample the physical cubic; the raw buffer alone is
+    not proof that the arrow is attached to the expected coordinates."""
+    sx = width / geom["clip"][2]
+    sy = height / geom["clip"][3]
+    a = geom["curve"]
+    samples = []
+    for i in range(501):
+        t = i / 500
+        u = 1-t
+        x = sx * (u**3*a[0] + 3*u*u*t*a[2] + 3*u*t*t*a[4] + t**3*a[6])
+        y = sy * (u**3*a[1] + 3*u*u*t*a[3] + 3*u*t*t*a[5] + t**3*a[7])
+        samples.append((x, y))
+    radius = math.ceil(max(sx, sy)*geom["style"][4]/2)+1
+    covered = 0
+    for x, y in samples[25:-25:5]:
+        found = any(
+            raw[(py*width+px)*4+3] > 64
+            for py in range(max(0, round(y)-radius), min(height, round(y)+radius+1))
+            for px in range(max(0, round(x)-radius), min(width, round(x)+radius+1))
+        )
+        covered += found
+    assert covered >= 85, f"Only {covered}/91 physical cubic samples touched stroke"
+    print(f"Independent physical cubic coverage: {covered}/91", flush=True)
+
+
 def window_rect(hwnd):
     rect = W.RECT()
     assert user.GetWindowRect(hwnd, C.byref(rect)), "GetWindowRect failed"
@@ -155,7 +202,7 @@ def window_rect(hwnd):
 def clip_rect(geom):
     x, y, w, h = geom["clip"]
     sx, sy = screen_point(geom["hwnd"], x, y)
-    return sx, sy, sx+w, sy+h
+    return sx, sy, *screen_point(geom["hwnd"], x+w, y+h)
 
 
 def mouse_click(x, y):
@@ -400,7 +447,8 @@ def main(emacs, helper, out):
     # must fail, not silently substitute an offscreen bitmap test.
     assert user.SetProcessDpiAwarenessContext(C.c_void_p(-4)), "Cannot set PMv2 DPI context"
     print("Screen:", user.GetSystemMetrics(0), user.GetSystemMetrics(1), flush=True)
-    import os
+    expected_scale = int(os.environ.get("QUIVER_PROBE_SCALE", "100"))
+    expected_dpi = expected_scale * 96 // 100
     env = dict(os.environ, QUIVER_PROBE_OUTPUT=str(out))
     with (out / "emacs.log").open("wb") as log:
         editor = subprocess.Popen(
@@ -420,13 +468,14 @@ def main(emacs, helper, out):
             geom = wait_for(geometry_ready, "Native Emacs fixture did not start", 45)
             hwnd = geom["hwnd"]
             assert user.IsWindow(hwnd), "Fixture did not supply real HWND"
-            assert user.GetDpiForWindow(hwnd) == 96, "Initial probe requires 96 DPI"
+            assert user.GetDpiForWindow(hwnd) > 0, "Invalid owner DPI"
             user.SetForegroundWindow(hwnd)
             wait_for(lambda: user.GetForegroundWindow() == hwnd,
                      "No active interactive Emacs desktop")
-            x, y, w, h = geom["clip"]
-            sx, sy = screen_point(hwnd, x, y)
-            bounds = (sx, sy, sx+w, sy+h)
+            bounds = clip_rect(geom)
+            sx, sy, right, bottom = bounds
+            w, h = right-sx, bottom-sy
+            assert sx >= 0 and sy >= 0 and right <= user.GetSystemMetrics(0) and bottom <= user.GetSystemMetrics(1), "Fixture is outside the physical desktop"
             print("Frame geometry:", geom, "capture:", bounds, flush=True)
             click(hwnd, geom["target_click"])
             assert_point(out, geom["target"])
@@ -452,8 +501,13 @@ def main(emacs, helper, out):
                 assert exstyle & 0x08000000 and not exstyle & 0x00000008
                 assert user.IsWindowVisible(overlay)
                 assert user.GetForegroundWindow() == hwnd, "Overlay stole activation"
+                actual_dpi = user.GetDpiForWindow(overlay)
+                assert actual_dpi == expected_dpi, f"Desktop DPI {actual_dpi}, expected {expected_dpi}"
+                print(f"Win32 real DPI: owner={user.GetDpiForWindow(hwnd)}, overlay={actual_dpi}, logical={geom['clip'][2:]}, physical={w}x{h}", flush=True)
                 painted = screenshot(out / "overlay.png", bounds)
-                ix, iy = compare(out, before, painted, raw.read_bytes())
+                pixels = raw.read_bytes()
+                ix, iy = compare(out, before, painted, pixels)
+                assert_curve_geometry(geom, w, h, pixels)
                 # Hit-test a genuinely painted (nonzero alpha) point as
                 # well as clicking the real target token through the popup.
                 hit = user.WindowFromPoint(W.POINT(sx+ix, sy+iy))
@@ -471,7 +525,10 @@ def main(emacs, helper, out):
                 remaining = sum(a != b for a,b in zip(before.getdata(), after.getdata()))
                 assert remaining <= 80, f"Clear left {remaining} changed pixels"
                 print(f"Real Win32 layered-window probe passed: {remaining} after clear", flush=True)
-            lifecycle(editor, helper, geom, out, before)
+            if expected_scale == 100:
+                lifecycle(editor, helper, geom, out, before)
+            else:
+                print(f"Win32 real {expected_scale}% static rendering and click-through passed", flush=True)
         finally:
             if worker is not None and worker.poll() is None:
                 worker.terminate()

@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 param(
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
-    [string]$EmacsExe
+    [string]$EmacsExe,
+    [ValidateSet(100,125,150)][int]$ScalePercent = 100,
+    [switch]$ConfigureDpi
 )
 $ErrorActionPreference = 'Stop'
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
@@ -35,16 +37,43 @@ $source = (Resolve-Path 'dev/windows/overlay-probe.cpp').Path
 $helper = Join-Path $env:TEMP 'quiver-win32-probe.exe'
 $obj = Join-Path $env:TEMP 'quiver-win32-probe.obj'
 $build = Join-Path $env:TEMP 'quiver-win32-build.cmd'
+$dpiLab = Join-Path $env:TEMP 'quiver-dpi-lab.exe'
+$dpiSource = (Resolve-Path 'dev/windows/dpi-lab.cpp').Path
+$dpiObj = Join-Path $env:TEMP 'quiver-dpi-lab.obj'
 @(
     '@echo off',
     "call ""$vcvars""",
     'if errorlevel 1 exit /b 1',
-    "cl /nologo /std:c++17 /EHsc /W4 /MT /Fo""$obj"" /Fe""$helper"" ""$source"" user32.lib gdi32.lib gdiplus.lib dwmapi.lib"
+    "cl /nologo /std:c++17 /EHsc /W4 /MT /Fo""$obj"" /Fe""$helper"" ""$source"" user32.lib gdi32.lib gdiplus.lib dwmapi.lib",
+    'if errorlevel 1 exit /b 1',
+    "cl /nologo /std:c++17 /EHsc /W4 /MT /Fo""$dpiObj"" /Fe""$dpiLab"" ""$dpiSource"" user32.lib"
 ) | Set-Content -Encoding ascii $build
 & cmd.exe /d /c $build 2>&1 | Tee-Object (Join-Path $OutputDirectory 'build.log')
 if ($LASTEXITCODE -ne 0) { throw "Native compilation failed: $LASTEXITCODE" }
 & python -m pip install --disable-pip-version-check 'Pillow==11.3.0'
 if ($LASTEXITCODE -ne 0) { throw 'Pillow install failed' }
-& python dev/windows/run-probe.py $EmacsExe $helper $OutputDirectory 2>&1 |
-    Tee-Object (Join-Path $OutputDirectory 'probe.log')
-if ($LASTEXITCODE -ne 0) { throw "Win32 GUI probe failed: $LASTEXITCODE" }
+$originalScale = $null
+$env:QUIVER_PROBE_SCALE = [string]$ScalePercent
+try {
+    if ($ConfigureDpi) {
+        if ($env:GITHUB_ACTIONS -ne 'true') {
+            throw 'Automatic scale configuration is only for disposable GitHub CI desktops. Set the scale manually for local tests.'
+        }
+        $originalScale = & $dpiLab query
+        if ($LASTEXITCODE -ne 0 -or $originalScale -notmatch '^\d+$') {
+            throw 'Cannot read original desktop scale'
+        }
+        & $dpiLab set $ScalePercent
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot set requested desktop scale' }
+        Start-Sleep -Seconds 2
+    }
+    & python dev/windows/run-probe.py $EmacsExe $helper $OutputDirectory 2>&1 |
+        Tee-Object (Join-Path $OutputDirectory 'probe.log')
+    if ($LASTEXITCODE -ne 0) { throw "Win32 GUI probe failed: $LASTEXITCODE" }
+} finally {
+    if ($ConfigureDpi -and $null -ne $originalScale -and $originalScale -match '^\d+$') {
+        & $dpiLab set $originalScale
+        if ($LASTEXITCODE -ne 0) { throw 'Could not restore original desktop scale' }
+    }
+    Remove-Item Env:QUIVER_PROBE_SCALE -ErrorAction SilentlyContinue
+}
