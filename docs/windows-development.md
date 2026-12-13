@@ -20,9 +20,11 @@ windows even where alpha is nonzero. Real input and composited pixels
 are tested rather than inferring compatibility from those flags.
 
 Emacs generates actual window-inside geometry and a cubic using the
-shared Quiver routing functions. The helper samples client coordinates
-in the owner's DPI-awareness context and converts screen points to
-physical pixels with LogicalToPhysicalPointForPerMonitorDPI. It draws
+shared Quiver routing functions. The helper stays per-monitor-v2 aware and obtains physical client
+bounds using GetWindowInfo. It maps Emacs client-local pixels using
+the ratio of the overlay's actual DPI to the owning HWND's DPI.
+This avoids assuming a newly created helper's system-awareness context
+has the same system DPI as an older Emacs process. It draws
 the shared path and stroke width into a physical premultiplied bitmap.
 The overlay uses per-monitor-v2 DPI awareness, and a geometry or
 monitor transition retires its old raster. The helper verifies the HWND, owning PID and client bounds,
@@ -122,7 +124,14 @@ DPI and the owner-to-physical pixel ratio are asserted independently;
 pixel composition, cubic placement, click-through and cleanup are
 rechecked at each scale. The existing CI-only scale setter is reused,
 and the outer PowerShell finally block restores the original display
-scale and mode. The live transition extension is pending CI.
+scale and mode. The first live run retired the old raster but encountered
+a point-conversion error after the desktop DPI changed. The revised
+mapping avoids converting exclusive or virtualized client corners with
+LogicalToPhysicalPointForPerMonitorDPI. A separate 125% test exposed a
+Windows file-sharing race in the point reporter: the temporary file
+contained the correct clicked position, but replacing the old file
+failed. The fixture now retries publication on the next timer tick.
+Both fixes require fresh CI.
 
 A live change on one display is not a mixed-monitor movement test.
 Actual two-monitor transitions, full lifecycle at high DPI, automatic

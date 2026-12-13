@@ -92,41 +92,48 @@ bool parent_alive(const Surface& s) {
            GetWindowThreadProcessId(s.owner, &pid) && pid == s.pid;
 }
 
-// Emacs supplies client-local pixels in its own DPI-awareness context.
-// Obtain its logical screen points in that same context, then explicitly
-// map them to the physical pixels used by the PMv2 helper and its DIB.
+// Keep the helper PMv2-aware when inspecting a foreign HWND. Switching
+// to SYSTEM_AWARE does not reproduce another process's original system
+// DPI after a live scale change. Read the physical client bounds and
+// transform client-local Emacs pixels by the actual DPI ratio instead.
+bool physical_client(HWND owner, RECT& rect) {
+    WINDOWINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetWindowInfo(owner, &info)) return false;
+    rect = info.rcClient;
+    return rect.right > rect.left && rect.bottom > rect.top;
+}
+
 bool sample_geometry(const Surface& s, ClientGeometry& result) {
-    auto context = GetWindowDpiAwarenessContext(s.owner);
+    const auto context = GetWindowDpiAwarenessContext(s.owner);
     if (!context) return false;
     result.awareness = GetAwarenessFromDpiAwarenessContext(context);
     result.owner_dpi = GetDpiForWindow(s.owner);
     result.monitor = MonitorFromWindow(s.owner, MONITOR_DEFAULTTONEAREST);
-    if (!result.owner_dpi || !result.monitor ||
-        result.awareness == DPI_AWARENESS_INVALID) return false;
+    const UINT dpi = GetDpiForWindow(s.overlay);
+    if (!result.owner_dpi || !dpi || !result.monitor ||
+        result.awareness == DPI_AWARENESS_INVALID ||
+        !physical_client(s.owner, result.physical)) return false;
 
-    auto previous = SetThreadDpiAwarenessContext(context);
-    if (!previous) return false;
-    RECT client{};
-    bool ok = GetClientRect(s.owner, &client) != FALSE;
-    POINT points[] = {{0, 0}, {client.right, client.bottom},
-                      {s.x, s.y}, {s.x+s.logical_width, s.y+s.logical_height}};
-    if (ok) {
-        for (auto& point : points) {
-            if (!ClientToScreen(s.owner, &point)) { ok = false; break; }
-        }
-    }
-    if (!SetThreadDpiAwarenessContext(previous)) return false;
-    if (!ok || client.right <= 0 || client.bottom <= 0) return false;
-    for (auto& point : points) {
-        if (!LogicalToPhysicalPointForPerMonitorDPI(s.owner, &point)) return false;
-    }
-    result.logical = client;
-    result.physical = {points[0].x, points[0].y, points[1].x, points[1].y};
-    result.clip_origin = points[2];
-    result.clip_size = {points[3].x-points[2].x, points[3].y-points[2].y};
-    return result.physical.right > result.physical.left &&
-           result.physical.bottom > result.physical.top &&
-           result.clip_size.cx > 0 && result.clip_size.cy > 0;
+    const auto local_to_physical = [&](int v) {
+        return MulDiv(v, static_cast<int>(dpi), static_cast<int>(result.owner_dpi));
+    };
+    const int width = result.physical.right - result.physical.left;
+    const int height = result.physical.bottom - result.physical.top;
+    result.logical = {0, 0,
+                      MulDiv(width, static_cast<int>(result.owner_dpi), static_cast<int>(dpi)),
+                      MulDiv(height, static_cast<int>(result.owner_dpi), static_cast<int>(dpi))};
+    const int left = local_to_physical(s.x);
+    const int top = local_to_physical(s.y);
+    const int right = local_to_physical(s.x+s.logical_width);
+    const int bottom = local_to_physical(s.y+s.logical_height);
+    // The physical client edge may be rounded by DWM. Allow a single
+    // pixel of rounding at that edge, but never draw beyond the client.
+    if (left < 0 || top < 0 || right > width+1 || bottom > height+1)
+        return false;
+    result.clip_origin = {result.physical.left+left, result.physical.top+top};
+    result.clip_size = {std::min(right, width)-left, std::min(bottom, height)-top};
+    return result.clip_size.cx > 0 && result.clip_size.cy > 0;
 }
 
 // No global topmost style. The popup is owned by the real frame,
@@ -178,6 +185,13 @@ bool sync_window(Surface& s) {
         hide(s);
         s.invalid_since = 0;
         return true;
+    }
+    if (GetDpiForWindow(s.owner) != s.original.owner_dpi ||
+        MonitorFromWindow(s.owner, MONITOR_DEFAULTTONEAREST) != s.original.monitor ||
+        GetDpiForWindow(s.overlay) != s.overlay_dpi) {
+        hide(s);
+        fprintf(stderr, "retired: DPI or monitor changed\n");
+        return false;
     }
     ClientGeometry current{};
     if (!sample_geometry(s, current))
@@ -344,15 +358,19 @@ int run(int argc, wchar_t** argv) {
     s.owner_process = OpenProcess(SYNCHRONIZE, FALSE, s.pid);
     check(s.owner_process != nullptr && parent_alive(s), "Invalid frame owner/PID");
     check(GetAncestor(s.owner, GA_ROOT) == s.owner, "Expected top-level frame");
-    check(sample_geometry(s, s.original), "Sample owner client geometry");
-    if (s.x > s.original.logical.right - s.logical_width ||
-        s.y > s.original.logical.bottom - s.logical_height)
-        throw std::runtime_error("Clip exceeds frame client bounds");
-    s.width = s.original.clip_size.cx;
-    s.height = s.original.clip_size.cy;
-    if (s.width <= 0 || s.height <= 0 || s.width > 8192 || s.height > 8192 ||
-        static_cast<int64_t>(s.width) * s.height > 16000000)
-        throw std::runtime_error("Invalid physical raster dimensions");
+    // Create a hidden PMv2 window on the owner's actual monitor before
+    // calculating the raster. Its DPI is authoritative for that monitor.
+    RECT owner_rect{};
+    check(physical_client(s.owner, owner_rect), "Read physical client bounds");
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    check(GetMonitorInfoW(MonitorFromWindow(s.owner, MONITOR_DEFAULTTONEAREST),
+                          &monitor) != FALSE, "GetMonitorInfo");
+    RECT intersection{};
+    check(IntersectRect(&intersection, &owner_rect, &monitor.rcMonitor) != FALSE,
+          "Owner client is outside its monitor");
+    const int initial_x = intersection.left + (intersection.right-intersection.left)/2;
+    const int initial_y = intersection.top + (intersection.bottom-intersection.top)/2;
     std::array<double, 8> curve{};
     std::array<double, 5> style{};
     for (size_t i = 0; i < curve.size(); ++i) {
@@ -375,13 +393,22 @@ int run(int argc, wchar_t** argv) {
     s.overlay = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT |
                                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                                wc.lpszClassName, L"Quiver development overlay",
-                               WS_POPUP, s.original.clip_origin.x, s.original.clip_origin.y,
-                               s.width, s.height, s.owner,
+                               WS_POPUP, initial_x, initial_y, 1, 1, s.owner,
                                nullptr, wc.hInstance, nullptr);
     check(s.overlay != nullptr, "CreateWindowEx");
     check(GetWindow(s.overlay, GW_OWNER) == s.owner, "Unexpected popup owner");
     s.overlay_dpi = GetDpiForWindow(s.overlay);
     check(s.overlay_dpi != 0, "GetDpiForWindow overlay");
+    check(sample_geometry(s, s.original), "Sample owner client geometry");
+    s.width = s.original.clip_size.cx;
+    s.height = s.original.clip_size.cy;
+    if (s.width <= 0 || s.height <= 0 || s.width > 8192 || s.height > 8192 ||
+        static_cast<int64_t>(s.width) * s.height > 16000000)
+        throw std::runtime_error("Invalid physical raster dimensions");
+    printf("client physical=%ld,%ld..%ld,%ld logical=%ldx%ld\n",
+           s.original.physical.left, s.original.physical.top,
+           s.original.physical.right, s.original.physical.bottom,
+           s.original.logical.right, s.original.logical.bottom);
     printf("dpi owner=%u awareness=%d overlay=%u logical=%dx%d physical=%dx%d\n",
            s.original.owner_dpi, static_cast<int>(s.original.awareness), s.overlay_dpi,
            s.logical_width, s.logical_height, s.width, s.height);

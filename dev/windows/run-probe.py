@@ -15,22 +15,36 @@ from PIL import ImageGrab
 
 user = C.WinDLL("user32", use_last_error=True)
 dwm = C.WinDLL("dwmapi")
+shcore = C.WinDLL("shcore")
 HWND = W.HWND
+
+
+class WindowInfo(C.Structure):
+    _fields_ = [
+        ("cbSize", W.DWORD),
+        ("rcWindow", W.RECT),
+        ("rcClient", W.RECT),
+        ("dwStyle", W.DWORD),
+        ("dwExStyle", W.DWORD),
+        ("dwWindowStatus", W.DWORD),
+        ("cxWindowBorders", W.UINT),
+        ("cyWindowBorders", W.UINT),
+        ("atomWindowType", W.WORD),
+        ("wCreatorVersion", W.WORD),
+    ]
+
+
+user.GetWindowInfo.argtypes = [HWND, C.POINTER(WindowInfo)]
+user.GetWindowInfo.restype = W.BOOL
+user.MonitorFromWindow.argtypes = [HWND, W.DWORD]
+user.MonitorFromWindow.restype = W.HANDLE
+shcore.GetDpiForMonitor.argtypes = [W.HANDLE, C.c_int, C.POINTER(W.UINT), C.POINTER(W.UINT)]
+shcore.GetDpiForMonitor.restype = C.c_long
 user.SetProcessDpiAwarenessContext.argtypes = [C.c_void_p]
 user.SetProcessDpiAwarenessContext.restype = W.BOOL
 user.GetForegroundWindow.restype = HWND
-user.GetClientRect.argtypes = [HWND, C.POINTER(W.RECT)]
-user.GetClientRect.restype = W.BOOL
-user.ClientToScreen.argtypes = [HWND, C.POINTER(W.POINT)]
-user.ClientToScreen.restype = W.BOOL
 user.GetDpiForWindow.argtypes = [HWND]
 user.GetDpiForWindow.restype = W.UINT
-user.GetWindowDpiAwarenessContext.argtypes = [HWND]
-user.GetWindowDpiAwarenessContext.restype = C.c_void_p
-user.SetThreadDpiAwarenessContext.argtypes = [C.c_void_p]
-user.SetThreadDpiAwarenessContext.restype = C.c_void_p
-user.LogicalToPhysicalPointForPerMonitorDPI.argtypes = [HWND, C.POINTER(W.POINT)]
-user.LogicalToPhysicalPointForPerMonitorDPI.restype = W.BOOL
 user.SetForegroundWindow.argtypes = [HWND]
 user.SetForegroundWindow.restype = W.BOOL
 user.WindowFromPoint.argtypes = [W.POINT]
@@ -77,29 +91,41 @@ def wait_for(predicate, message, seconds=12):
     raise AssertionError(message)
 
 
+def physical_client(hwnd):
+    info = WindowInfo()
+    info.cbSize = C.sizeof(info)
+    assert user.GetWindowInfo(hwnd, C.byref(info)), "GetWindowInfo failed"
+    r = info.rcClient
+    assert r.right > r.left and r.bottom > r.top
+    return r.left, r.top, r.right, r.bottom
+
+
+def monitor_dpi(hwnd):
+    # The PM-aware test process can query the effective monitor DPI
+    # independently of the worker's hidden PMv2 window.
+    monitor = user.MonitorFromWindow(hwnd, 2)
+    x, y = W.UINT(), W.UINT()
+    assert monitor and shcore.GetDpiForMonitor(monitor, 0, C.byref(x), C.byref(y)) == 0
+    assert x.value == y.value and x.value > 0
+    return x.value
+
+
+def client_transform(hwnd):
+    rect = physical_client(hwnd)
+    owner = user.GetDpiForWindow(hwnd)
+    dpi = monitor_dpi(hwnd)
+    assert owner > 0
+    return rect, dpi / owner
+
+
 def screen_point(hwnd, x, y):
-    context = user.GetWindowDpiAwarenessContext(hwnd)
-    assert context, "Missing native DPI-awareness context"
-    previous = user.SetThreadDpiAwarenessContext(context)
-    assert previous, "Cannot enter owner DPI-awareness context"
-    try:
-        p = W.POINT(x, y)
-        assert user.ClientToScreen(hwnd, C.byref(p)), "ClientToScreen failed"
-    finally:
-        assert user.SetThreadDpiAwarenessContext(previous)
-    assert user.LogicalToPhysicalPointForPerMonitorDPI(hwnd, C.byref(p))
-    return p.x, p.y
+    (left, top, _, _), scale = client_transform(hwnd)
+    return left + math.floor(x*scale+.5), top + math.floor(y*scale+.5)
 
 
 def park(hwnd):
-    rect = W.RECT()
-    previous = user.SetThreadDpiAwarenessContext(user.GetWindowDpiAwarenessContext(hwnd))
-    assert previous
-    try:
-        assert user.GetClientRect(hwnd, C.byref(rect))
-    finally:
-        assert user.SetThreadDpiAwarenessContext(previous)
-    assert user.SetCursorPos(*screen_point(hwnd, rect.right-20, rect.bottom-30))
+    left, top, right, bottom = physical_client(hwnd)
+    assert user.SetCursorPos(max(left, right-20), max(top, bottom-30))
     time.sleep(.25)
 
 
@@ -201,8 +227,13 @@ def window_rect(hwnd):
 
 def clip_rect(geom):
     x, y, w, h = geom["clip"]
-    sx, sy = screen_point(geom["hwnd"], x, y)
-    return sx, sy, *screen_point(geom["hwnd"], x+w, y+h)
+    (left, top, right, bottom), scale = client_transform(geom["hwnd"])
+    a, b = left+math.floor(x*scale+.5), top+math.floor(y*scale+.5)
+    c, d = left+math.floor((x+w)*scale+.5), top+math.floor((y+h)*scale+.5)
+    assert a >= left and b >= top and c <= right+1 and d <= bottom+1, (
+        f"Clip exceeds physical client: {(a,b,c,d)}, client={(left,top,right,bottom)}, scale={scale}"
+    )
+    return a, b, min(c, right), min(d, bottom)
 
 
 def mouse_click(x, y):
@@ -477,7 +508,9 @@ def live_dpi_transition(editor, helper, dpi_lab, original, out):
                 print(f"Win32 live DPI change to {percent}% retired old raster", flush=True)
                 # Let the real WM_DPICHANGED/DWM transition reach Emacs.
                 # The next native HWND must independently report the new DPI.
-                time.sleep(1)
+                wait_for(lambda: monitor_dpi(hwnd) == 96*percent//100,
+                         "Monitor DPI did not reach requested scale")
+                time.sleep(.5)
             geom = fixture_command(editor, out, "geometry")
             assert (geom["hwnd"], geom["pid"]) == (hwnd, pid), (
                 "DPI transition replaced the original Emacs frame or process"
@@ -488,6 +521,9 @@ def live_dpi_transition(editor, helper, dpi_lab, original, out):
             click(hwnd, geom["source_click"])
             assert_point(out, geom["source"])
             park(hwnd)
+            print(f"Live DPI geometry: {geom}, physical client={physical_client(hwnd)}, "
+                  f"owner DPI={user.GetDpiForWindow(hwnd)}, monitor DPI={monitor_dpi(hwnd)}",
+                  flush=True)
             bounds = clip_rect(geom)
             sx, sy, right, bottom = bounds
             w, h = right-sx, bottom-sy

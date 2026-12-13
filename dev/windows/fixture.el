@@ -23,8 +23,13 @@
   (when (buffer-live-p quiver-win32-buffer)
     (let ((position (with-current-buffer quiver-win32-buffer (point))))
       (unless (equal position quiver-win32-point)
-        (setq quiver-win32-point position)
-        (quiver-win32-write "point.txt" (number-to-string position))))))
+        ;; On Windows an open reader may temporarily prevent rename-file.
+        ;; Retry on the next timer tick; acknowledge only a published value.
+        (condition-case nil
+            (progn
+              (quiver-win32-write "point.txt" (number-to-string position))
+              (setq quiver-win32-point position))
+          (file-error nil))))))
 
 (defun quiver-win32-click-coordinate (range window edges)
   (let ((rect (quiver--range-rect range window
