@@ -27,6 +27,7 @@ def image(path):
 def changed(first, second, rect, exclude=None):
     a, b = (image(p).crop(rect) for p in (first, second))
     count = 0
+    extent = None
     for i, (p, q) in enumerate(zip(a.getdata(), b.getdata())):
         if p == q:
             continue
@@ -34,6 +35,13 @@ def changed(first, second, rect, exclude=None):
         if exclude and exclude[0] <= x < exclude[2] and exclude[1] <= y < exclude[3]:
             continue
         count += 1
+        if extent is None:
+            extent = (x, y, x + 1, y + 1)
+        else:
+            extent = (min(extent[0], x), min(extent[1], y),
+                      max(extent[2], x + 1), max(extent[3], y + 1))
+    if count > 80:
+        print(f"{first} -> {second}: {count} changed pixels, bounds {extent}", flush=True)
     return count
 
 
@@ -51,6 +59,30 @@ def native_bounds(g):
         assert actual == bounds(g), (actual, bounds(g))
         expected_parent = root.id if g["placement"] == "sibling" else g["parent"]
         assert window.query_tree().parent.id == expected_parent
+        # Native child geometry helps diagnose exposed GTK scrollbars,
+        # separately from the overlay and screenshot comparisons.
+        children = []
+        parent = dpy.create_resource_object("window", g["parent"])
+
+        def visit(node, depth=0):
+            if depth > 8 or len(children) >= 256:
+                return
+            for child in node.query_tree().children:
+                attrs = child.get_attributes()
+                pos = root.translate_coords(child, 0, 0)
+                size = child.get_geometry()
+                children.append(dict(window=child.id, depth=depth,
+                                     map_state=attrs.map_state,
+                                     window_class=attrs.win_class,
+                                     bounds=[pos.x, pos.y, pos.x + size.width,
+                                             pos.y + size.height]))
+                visit(child, depth + 1)
+                if len(children) >= 256:
+                    break
+
+        visit(parent)
+        (out / sys.argv[3] / "native-children.json").write_text(
+            json.dumps(children, indent=2) + "\n")
     finally:
         dpy.close()
 

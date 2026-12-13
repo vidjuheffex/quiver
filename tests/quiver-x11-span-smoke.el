@@ -25,6 +25,7 @@
 (defvar quiver-span-sibling nil)
 (defvar quiver-span-sibling-info nil)
 (defvar quiver-span-original nil)
+(defvar quiver-span-original-info nil)
 (defvar quiver-span-ids nil)
 (defvar quiver-span-deadline nil)
 
@@ -274,7 +275,8 @@
          (let ((info (quiver-span-ready quiver-span-session (quiver-span-clip t))))
            (if (not info) (quiver-span-retry stage)
              (quiver-span-check-sibling)
-             (setq quiver-span-original (quiver--session-last-geometry quiver-span-session))
+             (setq quiver-span-original (quiver--session-last-geometry quiver-span-session)
+                   quiver-span-original-info info)
              (push (plist-get info :window) quiver-span-ids)
              (quiver-span-record quiver-span-session "expanded" info)
              (quiver-span-shot "expanded/overlay")
@@ -303,6 +305,13 @@
            (if (not info) (quiver-span-retry stage)
              (quiver-span-check-layout 'local)
              (quiver-span-check-sibling)
+             ;; Resizing an existing mapped surface must not replace the
+             ;; helper or its X window. Hide may still retire that window.
+             (dolist (key '(:window :worker))
+               (unless (equal (plist-get info key)
+                              (plist-get quiver-span-original-info key))
+                 (error "Live clip shrink replaced native ownership: %S -> %S"
+                        quiver-span-original-info info)))
              (push (plist-get info :window) quiver-span-ids)
              (quiver-span-record quiver-span-session "local" info)
              (quiver-span-shot "local/overlay")
