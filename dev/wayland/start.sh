@@ -39,6 +39,29 @@ for ((i=0;i<100;i++)); do
 done
 xdpyinfo >/dev/null
 
+# Weston waits for a fullscreen map/configure acknowledgement from the
+# outer X11 window manager. Xvfb alone cannot provide that handshake.
+openbox >/tmp/quiver-openbox.log 2>&1 &
+wm_pid=$!
+pids+=("$wm_pid")
+wm_ready() {
+    xprop -root _NET_SUPPORTED | grep -q _NET_WM_STATE_FULLSCREEN
+}
+for ((i=0;i<100;i++)); do
+    if wm_ready; then break; fi
+    if ! kill -0 "$wm_pid" 2>/dev/null; then
+        cat /tmp/quiver-openbox.log
+        exit 1
+    fi
+    sleep .1
+done
+if ! wm_ready; then
+    echo "Outer X11 window manager did not advertise fullscreen support" >&2
+    cat /tmp/quiver-openbox.log
+    exit 1
+fi
+echo "Outer X11 window manager ready"
+
 # Weston 14 supports a software renderer and a kiosk shell, giving a
 # deterministic fullscreen output. No Xwayland server is launched.
 env -u WAYLAND_DISPLAY weston --backend=x11 --renderer=pixman \
@@ -47,16 +70,23 @@ env -u WAYLAND_DISPLAY weston --backend=x11 --renderer=pixman \
     --log=/tmp/quiver-weston.log &
 weston_pid=$!
 pids+=("$weston_pid")
+wayland_ready() {
+    [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] &&
+        timeout 2s env -u DISPLAY wayland-info >/tmp/quiver-wayland-info.log 2>&1
+}
 for ((i=0;i<150;i++)); do
-    if [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && \
-       env -u DISPLAY wayland-info >/tmp/quiver-wayland-info.log 2>&1; then
-        break
-    fi
+    if wayland_ready; then break; fi
     if ! kill -0 "$weston_pid" 2>/dev/null; then cat /tmp/quiver-weston.log; exit 1; fi
     sleep .1
 done
-if ! env -u DISPLAY wayland-info >/tmp/quiver-wayland-info.log 2>&1; then
-    cat /tmp/quiver-weston.log
+if ! wayland_ready; then
+    echo "Weston did not expose a usable Wayland display" >&2
+    for log in /tmp/quiver-xvfb.log /tmp/quiver-openbox.log /tmp/quiver-weston.log /tmp/quiver-wayland-info.log; do
+        if [[ -f "$log" ]]; then
+            echo "=== $log ==="
+            cat "$log"
+        fi
+    done
     exit 1
 fi
 echo "Native Wayland socket ready: $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"

@@ -34,8 +34,9 @@ docker compose -f dev/wayland/compose.yaml up --build -d
 
 Open [http://localhost:6081/vnc.html?autoconnect=true&resize=scale](http://localhost:6081/vnc.html?autoconnect=true&resize=scale).
 The Debian 13 image uses Emacs 30.1 PGTK and Weston 14, nested into
-an outer Xvfb display solely for noVNC access, screenshots and physical
-mouse input. Weston runs its software renderer and kiosk shell with no
+an outer Xvfb/Openbox display solely for noVNC access, screenshots and physical
+mouse input. Openbox supplies the outer fullscreen window-manager handshake
+required by Weston's X11 backend. Weston runs its software renderer and kiosk shell with no
 Xwayland. Emacs is started with GDK_BACKEND=wayland and DISPLAY unset.
 The module additionally rejects a non-Wayland GDK display.
 
@@ -70,3 +71,17 @@ and ambiguous GTK widget hierarchies are deliberately rejected.
 The probe uses one normal fullscreen frame at scale 1; CI is the first
 native validation of this exact implementation. No version bump or
 automatic native build is introduced.
+
+### Startup diagnostics
+
+If the browser cannot connect, inspect the container instead of repeatedly
+refreshing the page:
+
+```sh
+docker compose -f dev/wayland/compose.yaml ps -a
+docker compose -f dev/wayland/compose.yaml logs --tail=100 wayland
+```
+
+A successful startup logs both `Outer X11 window manager ready` and
+`Native Wayland socket ready`. After changing startup scripts, rebuild and
+recreate the container.
