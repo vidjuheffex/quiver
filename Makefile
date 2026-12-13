@@ -7,7 +7,7 @@ test:
 	"$(EMACS)" -Q --batch --eval '(setq native-comp-enable-subr-trampolines nil)' -L . -L examples -l tests/quiver-test.el -l tests/quiver-mode-test.el -l tests/quiver-eglot-test.el -l tests/quiver-lsp-test.el -l tests/quiver-build-test.el -l tests/quiver-elisp-test.el -f ert-run-tests-batch-and-exit
 
 byte-compile:
-	"$(EMACS)" -Q --batch -L . -f batch-byte-compile quiver-renderer.el quiver.el quiver-mode.el quiver-build.el quiver-lsp.el quiver-eglot.el quiver-lsp-mode.el quiver-elisp.el
+	"$(EMACS)" -Q --batch -L . -f batch-byte-compile quiver-renderer.el quiver.el quiver-x11-alpha.el quiver-mode.el quiver-build.el quiver-lsp.el quiver-eglot.el quiver-lsp-mode.el quiver-elisp.el
 
 # Exercise package.el's VC installation and generated autoloads in isolation.
 package-smoke:
@@ -36,15 +36,12 @@ x11-smoke:
 x11-native-smoke: all
 	"$(EMACS)" -Q -L . -l tests/quiver-x11-native-smoke.el
 
-# Development-only compiled ARGB worker and actual Emacs integration test.
-x11-alpha-helper: quiver-x11-alpha-helper
+# The same explicit build used by installed packages produces both artifacts.
+x11-alpha-helper: all
+	test -x quiver-x11-alpha-helper
 
-quiver-x11-alpha-helper: dev/x11/alpha-helper.c
-	pkg-config --exists cairo x11 xext xrender xfixes xdamage
-	$(CC) -std=c11 -O2 -Wall -Wextra $(shell pkg-config --cflags cairo x11 xext xrender xfixes xdamage) $< -o $@ $(shell pkg-config --libs cairo x11 xext xrender xfixes xdamage) -lm
-
-x11-alpha-smoke: all x11-alpha-helper
-	"$(EMACS)" -Q -L . -l dev/x11/alpha-renderer.el -l tests/quiver-x11-alpha-smoke.el
+x11-alpha-smoke: x11-alpha-helper
+	"$(EMACS)" -Q -L . -l tests/quiver-x11-alpha-smoke.el
 
 # Development-only child-frame probe; no native build or package autoloads.
 svg-probe:

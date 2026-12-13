@@ -2,7 +2,7 @@
  * Copyright (C) 2026 Julian Herrera
  * Assisted-by: ChatGPT:GPT-6.2
  *
- * Development-only ARGB surface process.  Xlib is deliberately isolated
+ * Optional ARGB surface process.  Xlib is deliberately isolated
  * from Emacs; no private Emacs symbols, threads in the editor, or borrowed
  * display connections.  EOF/crash closes the connection and destroys its
  * root sibling.  Quiver continues to own routing and semantic geometry.

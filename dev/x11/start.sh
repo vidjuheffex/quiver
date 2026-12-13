@@ -57,8 +57,8 @@ pids+=("$web_pid")
 
 extra=()
 if [[ "${QUIVER_X11_ALPHA:-0}" == 1 ]]; then
-    make x11-alpha-helper
-    extra=(-l dev/x11/alpha-renderer.el)
+    test -x quiver-x11-alpha-helper
+    extra=(--eval '(setq quiver-x11-rendering (quote alpha))')
 fi
 emacs -Q -L . "${extra[@]}" -l examples/quiver-mock.el \
     --eval '(quiver-semantic-demo)' >/tmp/quiver-emacs.log 2>&1 &

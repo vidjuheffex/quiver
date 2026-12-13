@@ -9,7 +9,7 @@ error handler. X Shape 1.1 gives the window an empty input region.
 The shape uses binary coverage and solid stroke color for nonzero opacity.
 It deliberately does not rely on ARGB child-window compositing (which
 does not blend the child's pixels with its parent's). It works without
-a compositor; smoother per-pixel alpha is separate future work.
+a compositor. Smooth per-pixel alpha is optionally available through the independent C/Cairo helper described below.
 For 32-bit ARGB parents, the renderer also requests a full parent damage
 notification on actual map/unmap transitions when Damage 1.1 and XFixes 2
 are available. This addresses a Picom/Xvfb incremental-repaint artifact
@@ -25,7 +25,7 @@ docker compose -f dev/x11/compose.yaml up --build -d
 ```
 
 Open [http://localhost:6080/vnc.html?autoconnect=true&resize=scale](http://localhost:6080/vnc.html?autoconnect=true&resize=scale).
-The lab explicitly compiles the X11 module before starting the demo.
+The lab explicitly compiles the X11 module and optional helper before starting the demo.
 Move point to a local binding in the Scheme fixture. The host checkout
 is read-only; the lab copies source into its own workspace, excluding
 compiled host artifacts. Recreate the container after changes:
@@ -62,6 +62,13 @@ The native smoke test builds the module, maps its shaped child window,
 checks input shape and actual physical clicks, verifies cached updates,
 and hides and releases the surface. CI runs the native test with
 and without Picom, checks screenshots, and publishes visual evidence.
+The alpha smoke test selects the packaged adapter, builds using the ordinary
+native build script, and checks real Emacs blending and compositor-free fallback:
+
+```sh
+docker compose -f dev/x11/compose.yaml run --rm -e QUIVER_COMPOSITOR=1 x11 bash dev/x11/run-gui.sh make x11-alpha-smoke
+docker compose -f dev/x11/compose.yaml run --rm -e QUIVER_PROBE_EXPECT=binary x11 bash dev/x11/run-gui.sh make x11-alpha-smoke
+```
 
 ## Local agents and inspection
 
@@ -86,8 +93,7 @@ required in CI.
 ## Remaining work
 
 Manually validate dense bindings, scrolling, frame movement, resizing,
-splits, focus and font scaling on multiple Linux desktops. Investigate
-smooth alpha blending without compromising native stacking and input.
+splits, focus and font scaling on multiple Linux desktops. Validate compositor loss and transient restacking races beyond the current Openbox/Picom coverage.
 PGTK/Wayland needs a separate Wayland compositor and backend; Windows needs
 a Windows GUI environment. Neither is implemented by this X11 backend.
 
@@ -128,35 +134,30 @@ docker compose -f dev/x11/compose.yaml run --rm \
 
 The worker polls at 25 ms for this test only, and retires its surface on
 observed ancestor/size changes or compositor replacement. It is not a
-production event-driven renderer. Actual Emacs-frame integration,
-compositor-loss regression testing, clipping and transient restacking races
-remain open; no installed behavior changes in this prototype.
+production event-driven renderer. This synthetic probe remains separate from the packaged C helper, which also tracks actual Emacs frames. Compositor-loss regression testing and transient restacking races remain open.
 
-### Try the native alpha integration
+### Try the packaged smooth renderer
 
-The draft lab now has a compiled C/Cairo helper and a private Lisp adapter.
-It uses the real shared Emacs cubic geometry and independently tracks the
-root-level X11 ancestor, geometry, stacking, and compositor selection. The
-shaped child remains the default; the helper is compiled only for this lab.
+The optional C/Cairo helper lives in `native/quiver-x11-alpha.c`, and the
+Lisp adapter in `quiver-x11-alpha.el`. The regular explicit native build
+creates it when the additional X11 libraries are present. The shaped child
+remains the default in installed Emacs.
 
 ```sh
 QUIVER_X11_ALPHA=1 docker compose -f dev/x11/compose.yaml up --build --force-recreate -d
 ```
 
-The browser desktop starts the same semantic fixture. `M-x
-quiver-renderer-diagnostics` reports `:opacity-mode alpha` when a helper has
-painted, or `binary` when the shaped child is used. Missing compositor or
-helper exit falls back to the child; no installed defaults change. The
-independent process closes its X connection on EOF or exit and never calls
-Emacs APIs. Geometry changes can retire the helper for the current binding;
-new bindings can start it again. CI runs a real Emacs GUI integration test.
-The production package and build script remain unchanged in this draft.
+This selects the same public `quiver-x11-rendering` customization used by
+ordinary installations. M-x quiver-renderer-diagnostics reports
+`:opacity-mode alpha` or `binary`. Missing compositor, helper exit or an
+unacknowledged command falls back to the child. The independent process
+closes its X connection on EOF or exit and never calls Emacs APIs.
+Geometry changes can retire the helper for the current binding.
 
-The first native integration exposed an XRender/Picom incremental-damage
-artifact after a real Emacs frame restacks under another window. The helper
-now reports the intersection of its previous/new surface bounds with mapped
-root siblings to XDamage on actual map, move, restack and removal transitions.
-It does not change pixels in other windows. The real Emacs lifecycle test
-checks every pixel of the overlapping window, not just its center. The
-standalone reproduction confirms the bounded notification repairs the black
-rectangle; the full native CI regression remains the acceptance gate.
+The ARGB helper uses XDamage notifications limited to intersections of its
+old/new surface bounds with mapped root siblings on actual surface changes.
+This fixes the XRender/Picom incremental repaint artifact in our test lab
+without writing to foreign windows. CI verifies real Emacs source-over
+pixels, physical mouse input, movement, overlapping-window occlusion and
+cleanup, as well as the fallback. The synthetic Python probes are
+development tests only, not runtime dependencies.
