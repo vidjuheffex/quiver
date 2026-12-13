@@ -544,8 +544,8 @@ may suppress a peer; pending or unrelated queries cannot do so."
   (or (not (quiver--spanning-p))
       (let ((owner (quiver-query-window (quiver--controller-query state))))
         (not (cl-loop for window in (quiver--annotation-windows)
-                      until (eq window owner)
                       for candidate = (quiver--controller-for-window window)
+                      until (eq window owner)
                       thereis (and candidate
                                    (quiver--same-binding-p state candidate)
                                    (quiver--binding-current-p candidate)))))))
