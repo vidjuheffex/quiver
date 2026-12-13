@@ -410,6 +410,13 @@ smoke for real macOS split-window validation.
 
 See the implementation for the renderer, controller, provider and native module contracts. Quiver is language-agnostic when using either LSP adapter: the accuracy of arrows depends on the server's definition and occurrence responses.
 
+## Development roadmap
+
+See the [0.6.0 development plan](docs/0.6.0-roadmap.md) for the next
+release's cross-window and cross-file arrows, improved routing, and
+multiple top-level frame support. These are planned features, not
+capabilities of the current release.
+
 ## Linux renderer development
 
 The graphical renderer contract is in `quiver-renderer.el`; native NS, X11 and PGTK modules now use independent drawing handles. Rebuild these modules and restart Emacs when updating from the old singleton ABI. The Linux X11 adapter binds by native window ID, uses a separate checked XCB connection for the child, and can use a compositor-owned ARGB sibling through the optional C helper. See [Linux GUI development](docs/linux-development.md) for the isolated Docker desktop and graphical tests.
