@@ -9,6 +9,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include <X11/Xlib.h>
+#include <X11/Xatom.h>
 #include <X11/Xutil.h>
 #include <X11/extensions/shape.h>
 #include <X11/extensions/Xrender.h>
@@ -55,7 +56,7 @@ typedef struct {
 typedef struct {
     Display *dpy;
     Window parent, root, surface, cm_owner;
-    Atom cm_atom;
+    Atom cm_atom, group_atom;
     Colormap colormap;
     Visual *visual;
     int screen;
@@ -258,6 +259,31 @@ static bool subscribe(const Snapshot *s)
     return sync_ok();
 }
 
+/* Overlays of the same real WM owner occupy one contiguous stacking
+ * group.  Requiring every surface to be immediately above the owner
+ * makes two helpers endlessly restack each other.  Only skip tagged,
+ * override-redirect, input-output siblings belonging to this owner;
+ * an unrelated covering window still ends the group. */
+static bool group_member(Window candidate, Window owner)
+{
+    XWindowAttributes attrs;
+    if (!XGetWindowAttributes(state.dpy, candidate, &attrs) ||
+        !attrs.override_redirect || attrs.class != InputOutput)
+        return false;
+    Atom type = None;
+    int format = 0;
+    unsigned long count = 0, remaining = 0;
+    unsigned char *value = NULL;
+    int result = XGetWindowProperty(state.dpy, candidate, state.group_atom,
+                                    0, 1, False, XA_WINDOW, &type, &format,
+                                    &count, &remaining, &value);
+    bool ok = result == Success && type == XA_WINDOW && format == 32 &&
+        count == 1 && remaining == 0 && value &&
+        *(unsigned long *)value == owner;
+    if (value) XFree(value);
+    return ok;
+}
+
 static bool adjacent(Window owner)
 {
     Window root, parent, *children = NULL;
@@ -265,9 +291,14 @@ static bool adjacent(Window owner)
     if (!XQueryTree(state.dpy, state.root, &root, &parent, &children, &n))
         return false;
     bool ok = false;
-    for (unsigned int i = 0; i+1 < n; ++i)
-        if (children[i] == owner && children[i+1] == state.surface)
-            ok = true;
+    for (unsigned int i = 0; i < n; ++i) {
+        if (children[i] != owner) continue;
+        for (unsigned int j = i+1; j < n; ++j) {
+            if (children[j] == state.surface) { ok = true; break; }
+            if (!group_member(children[j], owner)) break;
+        }
+        break;
+    }
     if (children) XFree(children);
     return ok;
 }
@@ -440,6 +471,10 @@ static bool draw_surface(const Draw *d)
                       CWOverrideRedirect|CWEventMask,&attrs);
     XFreePixmap(state.dpy,pixmap);
     XStoreName(state.dpy,state.surface,"Quiver ARGB overlay");
+    Window group_owner = s.chain[s.count-1].id;
+    state.group_atom = XInternAtom(state.dpy, "_QUIVER_X11_OVERLAY_OWNER", False);
+    XChangeProperty(state.dpy, state.surface, state.group_atom, XA_WINDOW, 32,
+                    PropModeReplace, (unsigned char *)&group_owner, 1);
     XShapeCombineRectangles(state.dpy,state.surface,ShapeInput,0,0,NULL,0,
                             ShapeSet,Unsorted);
     int count=-1,order;
