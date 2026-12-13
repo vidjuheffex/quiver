@@ -27,24 +27,36 @@ cd /work/quiver
 
 bash build.sh
 mode=${1:-desktop}
-if [[ "$mode" != desktop && "$mode" != smoke ]]; then
-    echo 'Usage: desktop | smoke' >&2
+if [[ "$mode" != desktop && "$mode" != smoke && "$mode" != mixed ]]; then
+    echo 'Usage: desktop | smoke | mixed' >&2
     exit 2
 fi
-# Keep logical output geometry fixed; Weston multiplies it by output scale.
-# The outer Xvfb screen and xdotool use physical pixels.
+# Output scale is distinct from GTK3's integer backing-buffer scale.
+# Keep logical geometry fixed for the single-output tests.
 export QUIVER_WAYLAND_SCALE=${QUIVER_WAYLAND_SCALE:-1}
-case "$QUIVER_WAYLAND_SCALE" in
-    1|2) ;;
-    *) echo 'QUIVER_WAYLAND_SCALE must be 1 or 2' >&2; exit 2 ;;
+case "$compositor:$QUIVER_WAYLAND_SCALE" in
+    weston:1|weston:2|mutter:1|kwin:1|kwin:1.5) ;;
+    *) echo 'Unsupported compositor/output scale combination' >&2; exit 2 ;;
 esac
-# The initial cross-compositor matrix tests a single unscaled output.
-if [[ "$compositor" != weston && "$QUIVER_WAYLAND_SCALE" != 1 ]]; then
-    echo 'Mutter and KWin lab targets currently require scale 1' >&2
-    exit 2
+monitor_count=1
+monitor_scales=1
+case "$QUIVER_WAYLAND_SCALE" in
+    1) physical_width=1440; physical_height=1000 ;;
+    1.5) physical_width=2160; physical_height=1500 ;;
+    2) physical_width=2880; physical_height=2000 ;;
+esac
+if [[ "$mode" == mixed ]]; then
+    if [[ "$compositor" != mutter || "$QUIVER_WAYLAND_SCALE" != 1 ]]; then
+        echo 'Mixed-DPI mode requires the Mutter target' >&2
+        exit 2
+    fi
+    # Two 1440x1000 physical monitors, one at 1x and one at 2x.
+    # Mutter's dummy backend uses physical layout when the experimental
+    # scale-monitor-framebuffer feature is disabled (the isolated default).
+    monitor_count=2
+    monitor_scales=1,2
+    physical_width=2880
 fi
-physical_width=$((1440 * QUIVER_WAYLAND_SCALE))
-physical_height=$((1000 * QUIVER_WAYLAND_SCALE))
 export DISPLAY=:97 QUIVER_CAPTURE_DISPLAY=:97
 export XDG_RUNTIME_DIR
 XDG_RUNTIME_DIR=$(mktemp -d /tmp/quiver-wayland.XXXXXX)
@@ -89,7 +101,7 @@ case "$compositor" in
         dpkg-query -W mutter
         env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET GDK_BACKEND=x11 \
             LIBGL_ALWAYS_SOFTWARE=1 GSETTINGS_BACKEND=memory \
-            MUTTER_DEBUG_NUM_DUMMY_MONITORS=1 MUTTER_DEBUG_DUMMY_MONITOR_SCALES=1 \
+            MUTTER_DEBUG_NUM_DUMMY_MONITORS="$monitor_count" MUTTER_DEBUG_DUMMY_MONITOR_SCALES="$monitor_scales" \
             MUTTER_DEBUG_DUMMY_MODE_SPECS=1440x1000 \
             mutter --wayland --nested --no-x11 --wayland-display="$WAYLAND_DISPLAY" \
             >"$compositor_log" 2>&1 &
@@ -98,7 +110,7 @@ case "$compositor" in
         dpkg-query -W kwin-wayland
         env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET KWIN_COMPOSE=Q XCURSOR_THEME=breeze_cursors \
             kwin_wayland --x11-display "$DISPLAY" --socket "$WAYLAND_DISPLAY" \
-            --width 1440 --height 1000 --scale 1 --output-count 1 \
+            --width 1440 --height 1000 --scale "$QUIVER_WAYLAND_SCALE" --output-count 1 \
             >"$compositor_log" 2>&1 &
         ;;
 esac
@@ -178,7 +190,13 @@ timeout 5s xdotool windowfocus --sync "$outer_window"
 export QUIVER_CAPTURE_WINDOW="$outer_window"
 echo "$compositor outer capture window ready: $outer_window"
 
-if [[ "$mode" == smoke ]]; then
+if [[ "$mode" == smoke || "$mode" == mixed ]]; then
+    test_file=tests/quiver-pgtk-native-smoke.el
+    if [[ "$mode" == mixed ]]; then
+        test_file=tests/quiver-pgtk-mixed-smoke.el
+        # Place the outer pointer on the first monitor before Emacs maps.
+        python3 tests/quiver-pgtk-pointer.py 1300 900
+    fi
     # Retain protocol-level evidence for the new compositors, including
     # pointer enter/motion/button events before the first native draw.
     # Keep the normal CI log readable; the complete trace is an artifact.
@@ -187,7 +205,7 @@ if [[ "$mode" == smoke ]]; then
     status=0
     timeout --kill-after=5s 120s env -u DISPLAY GDK_BACKEND=wayland "${trace[@]}" \
         "${session[@]}" emacs -Q --fullscreen -L . \
-        -l tests/quiver-pgtk-native-smoke.el >/tmp/quiver-emacs.log 2>&1 || status=$?
+        -l "$test_file" >/tmp/quiver-emacs.log 2>&1 || status=$?
     grep -vE '^\[[[:space:]0-9.]+\]' /tmp/quiver-emacs.log || true
     if (( status != 0 )); then
         cat "$compositor_log"
