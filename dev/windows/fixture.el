@@ -86,7 +86,8 @@
                             :pid (emacs-pid) :version emacs-version
                             :clip (vector (nth 0 edges) (nth 1 edges) width height)
                             :curve (car curves) :style (quiver--style (selected-frame))
-                            :source (vconcat source) :target (vconcat target)
+                            :source (vector (car source) (cdr source))
+                            :target (vector (car target) (cdr target))
                             :source_click (quiver-win32-click-coordinate source-range window edges)
                             :target_click (quiver-win32-click-coordinate target-range window edges)))))
                 (quiver--free-range source-range)

@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -176,7 +177,8 @@ void draw(Surface& s, const std::array<double, 8>& a,
             gdip(path.AddLine(tip, right), "AddLine");
         }
         gdip(graphics.DrawPath(&pen, &path), "DrawPath");
-        gdip(graphics.Flush(FlushIntentionSync), "Flush");
+        graphics.Flush(FlushIntentionSync);
+        gdip(graphics.GetLastStatus(), "Flush");
     }
     GdiFlush();
 }
