@@ -1020,11 +1020,21 @@ Only interactive diagnostics and developer conveniences use this lookup."
       (when-let* ((renderer (quiver--session-renderer session)))
         (funcall (quiver--renderer-hide renderer))))))
 
+(defun quiver--sync-native-focus-policy (session)
+  "Apply SESSION's automatic frame focus policy to its renderer.
+Return non-nil if the native policy changed.  Manual drawings and the
+default selected-frame scope keep their original focus policy."
+  (when-let* ((renderer (quiver--session-renderer session))
+              (setter (quiver--renderer-focus-policy renderer)))
+    (funcall setter (and (quiver--session-automatic session)
+                         (quiver--multi-frame-p) t))))
+
 (defun quiver--paint (clip curves style flip-y &optional session)
   "Paint CURVES within CLIP using STYLE and FLIP-Y for SESSION.
 Count whether the native layer changed."
   (let ((session (or session (quiver--current-session))))
     (when (quiver--session-owned-p session)
+      (quiver--sync-native-focus-policy session)
       (let* ((renderer (quiver--session-renderer session))
              (status (funcall (quiver--renderer-update renderer)
                               clip (vconcat curves) style flip-y)))

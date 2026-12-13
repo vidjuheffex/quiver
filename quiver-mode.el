@@ -843,6 +843,10 @@ because a native owner or connection scope changed."
             (quiver--schedule-native-retry state)
           (quiver--try-native state)))
       (when (quiver--controller-owned-p state)
+        (when-let* ((session (quiver--controller-renderer state)))
+          (when (and (quiver--session-owned-p session)
+                     (quiver--sync-native-focus-policy session))
+            (quiver--queue-session session)))
         (quiver--sync-highlights state)))))
 
 (defun quiver--annotate (state _result)
