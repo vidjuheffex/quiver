@@ -141,8 +141,15 @@
     (error "Timed out at %S: selection=%S admission=%S controllers=%S"
            stage (selected-frame) (quiver--compute-admitted-frames)
            (mapcar (lambda (entry)
-                     (list (car entry)
-                           (quiver--controller-render-error (cdr entry))))
+                     (let* ((state (cdr entry))
+                            (session (quiver--controller-renderer state)))
+                       (list (car entry)
+                             :completed (quiver--controller-completed state)
+                             :ready (quiver--controller-native-ready state)
+                             :error (quiver--controller-render-error state)
+                             :geometry (and session (quiver--session-last-geometry session))
+                             :native (and session
+                                          (ignore-errors (quiver-frame-test-info session))))))
                    quiver--controllers))))
 
 (defun quiver-frame-test-external-id ()
@@ -150,6 +157,29 @@
     (when (= 0 (call-process "xdotool" nil t nil "search" "--name"
                              "^Quiver external frame focus$"))
       (car (split-string (buffer-string) "\n" t)))))
+
+(defun quiver-frame-test-win32-evidence (pair)
+  "Publish native identities so the Windows harness can inspect the live desktop."
+  (unless quiver-frame-test-output (error "Missing Windows evidence directory"))
+  (let ((records
+         (mapcar
+          (lambda (session)
+            (let* ((window (quiver--session-window session))
+                   (frame (window-frame window))
+                   (owner (frame-parameter frame 'window-id))
+                   (info (quiver-frame-test-info session)))
+              (unless (and (plist-get info :application-focus)
+                           (= (plist-get info :protocol) 2))
+                (error "Expected application-focus capable worker: %S" info))
+              (list :owner (if (integerp owner) owner (string-to-number owner))
+                    :overlay (plist-get info :window)
+                    :clip (plist-get (quiver--session-last-geometry session) :clip)
+                    :pid (emacs-pid))))
+          pair)))
+    (let ((file (expand-file-name "frame-native-ready.json" quiver-frame-test-output)))
+      (with-temp-file (concat file ".tmp")
+        (insert (json-serialize (vconcat records))))
+      (rename-file (concat file ".tmp") file t))))
 
 (defun quiver-frame-test-cleanup ()
   (when (and quiver-frame-test-client
@@ -351,15 +381,30 @@
              (quiver-frame-test-assert-requests)
              (setq quiver-frame-test-sa (car pair)
                    quiver-frame-test-sb (cadr pair))
-             (if (eq window-system 'x)
-                 (progn
-                   (setq quiver-frame-test-client
-                         (make-process :name "quiver-frame-external" :buffer nil
-                                       :command '("xmessage" "-title" "Quiver external frame focus"
-                                                  "-geometry" "200x80+1100+30" "External focus")
-                                       :noquery t))
-                   (quiver-frame-test-next 'external))
-               (quiver-frame-test-next 'delete)))))
+             (pcase window-system
+               ('x
+                (setq quiver-frame-test-client
+                      (make-process :name "quiver-frame-external" :buffer nil
+                                    :command '("xmessage" "-title" "Quiver external frame focus"
+                                               "-geometry" "200x80+1100+30" "External focus")
+                                    :noquery t))
+                (quiver-frame-test-next 'external))
+               ('w32
+                (quiver-frame-test-win32-evidence pair)
+                (quiver-frame-test-next 'win32-focus-lost))
+               (_ (quiver-frame-test-next 'delete))))))
+        ('win32-focus-lost
+         ;; The Python harness checks the real HWNDs, activates an
+         ;; external process, and waits for this retirement marker before
+         ;; restoring foreground focus. Never simulate a Lisp focus event.
+         (if (or quiver--controllers quiver--sessions)
+             (quiver-frame-test-retry stage)
+           (unless (timerp quiver--focus-watch-timer)
+             (error "Lost shared focus watcher while external client was active"))
+           (with-temp-file (expand-file-name "frame-focus-lost.txt"
+                                            quiver-frame-test-output)
+             (insert "retired\n"))
+           (quiver-frame-test-next 'focus-return)))
         ('external
          (if-let* ((id (quiver-frame-test-external-id)))
              (progn

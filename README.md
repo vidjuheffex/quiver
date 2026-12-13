@@ -297,6 +297,9 @@ if multiple displays are connected to one Emacs process. A minibuffer suspends i
 frame and its host, not unrelated frames. Unsupported renderers retain
 local highlight fallback. Manual drawing still has global priority.
 Arrows may connect windows within one frame, never two OS windows.
+On Windows, visible-frame scope requires the version 2 native helper;
+run `M-x quiver-build-native` to upgrade. Older helpers remain compatible
+with the default selected-frame scope.
 
 ### Connections across splits
 
