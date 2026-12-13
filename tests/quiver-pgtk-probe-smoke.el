@@ -64,6 +64,12 @@
   (apply #'quiver-pgtk-test-run "xdotool" "mousemove"
          (append (mapcar #'number-to-string quiver-pgtk-test-click) '("click" "1"))))
 
+(defun quiver-pgtk-test-park-pointer ()
+  ;; The outer X capture includes Weston's software cursor. Keep it at
+  ;; the same position, away from the fixture and arrow, in all three
+  ;; screenshots so mouse movement cannot masquerade as paint damage.
+  (quiver-pgtk-test-run "xdotool" "mousemove" "1300" "900"))
+
 (defun quiver-pgtk-test-hit-p ()
   (and (eq (selected-frame) quiver-pgtk-test-frame)
        (with-current-buffer quiver-pgtk-test-buffer
@@ -120,13 +126,17 @@
          (unless (eq (window-buffer (selected-window)) quiver-pgtk-test-buffer)
            (error "Fixture window is not displaying the test buffer"))
          (quiver-pgtk-test-geometry)
-         (quiver-pgtk-test-shot "before")
          (quiver-pgtk-test-click-target)
          (run-at-time 0.5 nil #'quiver-pgtk-test-step 'draw))
         ('draw
          (unless (quiver-pgtk-test-hit-p)
            (error "Baseline physical click missed; cannot validate passthrough"))
          (with-current-buffer quiver-pgtk-test-buffer (goto-char (point-min)))
+         (quiver-pgtk-test-park-pointer)
+         (redisplay t)
+         (run-at-time 0.5 nil #'quiver-pgtk-test-step 'capture-baseline))
+        ('capture-baseline
+         (quiver-pgtk-test-shot "before")
          (quiver-draw (selected-window) quiver-pgtk-test-source
                       (list quiver-pgtk-test-target))
          (quiver-pgtk-test-refresh)
@@ -165,6 +175,7 @@
          (unless (quiver-pgtk-test-hit-p)
            (error "Overlay interfered with physical pointer input"))
          (quiver-pgtk-test-log "Physical click passed through native Wayland arrow")
+         (quiver-pgtk-test-park-pointer)
          (quiver--hide-surface)
          (unless (not (plist-get (quiver-pgtk-probe-inspect) :active))
            (error "Overlay did not hide"))
