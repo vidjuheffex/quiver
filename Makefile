@@ -1,5 +1,5 @@
 EMACS ?= emacs
-.PHONY: all test byte-compile package-smoke package-lint melpa-smoke lsp-mode-test native-smoke ns-gui-smoke x11-smoke x11-native-smoke x11-alpha-helper x11-alpha-smoke x11-multi-smoke svg-probe demo manual-demo routing-demo elisp-demo highlight-demo eglot-demo clean
+.PHONY: all test byte-compile package-smoke package-lint melpa-smoke lsp-mode-test native-smoke ns-gui-smoke x11-smoke x11-native-smoke x11-alpha-helper x11-alpha-smoke x11-multi-smoke x11-span-smoke svg-probe demo manual-demo routing-demo elisp-demo highlight-demo eglot-demo clean
 all:
 	EMACS="$(EMACS)" EMACS_INCLUDE="$(EMACS_INCLUDE)" ./build.sh
 
@@ -51,6 +51,10 @@ x11-alpha-smoke: x11-alpha-helper
 # Two simultaneous installed native surfaces (mode selected by environment).
 x11-multi-smoke: all
 	"$(EMACS)" -Q -L . -l tests/quiver-x11-multi-smoke.el
+
+# Real same-document cross-split geometry, still a private session path.
+x11-span-smoke: all
+	"$(EMACS)" -Q -L . -l tests/quiver-x11-span-smoke.el
 
 # Development-only child-frame probe; no native build or package autoloads.
 svg-probe:
