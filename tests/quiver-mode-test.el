@@ -1597,3 +1597,44 @@
            (set-buffer-modified-p nil))
          (kill-buffer remote))
        (kill-buffer blank)))))
+
+(ert-deftest quiver-cross-document-primary-identity-is-qualified ()
+  (quiver-test--with-buffer
+   (let ((origin (current-buffer))
+         (remote (generate-new-buffer " *Quiver identity target*")))
+     (unwind-protect
+         (progn
+           (quiver-test-cross-setup "/tmp/quiver-identity-source.qv")
+           (with-current-buffer remote
+             (insert "foo foo")
+             (quiver-test-cross-setup "/tmp/quiver-identity-target.qv")
+             (setq-local quiver-mode t))
+           (let* ((source-query
+                   (make-quiver-query :buffer origin
+                                      :provider #'quiver-test-cross-provider
+                                      :context-function #'quiver-test-cross-context
+                                      :context 'shared :generation 0))
+                  (target-query (copy-quiver-query source-query))
+                  (location (make-quiver-location
+                             :document (quiver-document-snapshot remote)
+                             :range '(1 . 4)))
+                  (a (make-quiver--controller
+                      :query source-query
+                      :result (make-quiver-result :definition location
+                                                  :references '((5 . 8)))))
+                  (b (make-quiver--controller
+                      :query target-query
+                      :result (make-quiver-result :definition '(1 . 4)
+                                                  :references '((5 . 8))))))
+             (setf (quiver-query-buffer target-query) remote)
+             (should (quiver--same-binding-p a b))
+             ;; The same offset in a different file is a different definition.
+             (setf (quiver-result-definition (quiver--controller-result a)) '(1 . 4))
+             (should-not (quiver--same-binding-p a b))
+             (setf (quiver-result-definition (quiver--controller-result a)) location
+                   (quiver-query-context target-query) 'unrelated-server)
+             (should-not (quiver--same-binding-p a b))))
+       (with-current-buffer remote
+         (setq-local quiver-mode nil)
+         (set-buffer-modified-p nil))
+       (kill-buffer remote)))))

@@ -631,7 +631,7 @@ do not start a recovery timer."
                        (quiver--renderer-for-system (window-system frame)))))))))
 
 (defun quiver--spanning-p ()
-  "Whether automatic native drawings may span same-document windows."
+  "Whether automatic native drawings may span visible compatible documents."
   (eq quiver-connection-scope 'frame))
 
 (defun quiver--same-binding-p (a b)
@@ -764,7 +764,7 @@ A successfully hidden spanning drawing retains its binding and fallback."
                         (quiver--session-validity-function session)
                         (when (quiver--result-documents result)
                           (lambda ()
-                            (or (quiver--result-live-p result)
+                            (or (quiver--binding-current-p state)
                                 (progn (quiver--schedule-observe) nil)))))
                 (quiver--clear-session session)))
           (error

@@ -207,7 +207,7 @@ and follow the prompts using F8 to inspect independent semantic splits.
 - `quiver-arrow-gap`: adaptive endpoint clearance, default 3 logical pixels.
 - `quiver-lane-spacing`: preferred adaptive lane separation, default 8 logical pixels.
 - Faces: `quiver-definition`, `quiver-reference`, `quiver-stroke`.
-- `quiver-eglot-reference-fallback`: use references if document highlights are unsupported; disable if workspace queries are too expensive.
+- `quiver-eglot-reference-fallback`: in window scope use references if document highlights are unsupported. Frame connection scope explicitly requests workspace references when supported.
 - `quiver-eglot-request-timeout`: seconds per semantic request, default 3.
 - `quiver-lsp-mode-reference-fallback`, `quiver-lsp-mode-request-timeout`: equivalent settings for lsp-mode.
 
