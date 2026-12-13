@@ -147,7 +147,7 @@ its original title.  The module keeps only a weak reference to the native view."
     (quiver--renderer-create
      :name 'x11
      :bind (lambda (frame)
-             (setq handle (quiver-x11-create))
+             (unless handle (setq handle (quiver-x11-create)))
              (quiver--x11-bind handle frame))
      :update (lambda (&rest args) (apply #'quiver-x11-update handle args))
      :hide (lambda () (when handle (quiver-x11-hide handle)))

@@ -12,6 +12,7 @@
 (defvar quiver-test-x11-target nil)
 (defvar quiver-test-x11-click nil)
 (defvar quiver-test-x11-window-id nil)
+(defvar quiver-test-x11-instance nil)
 
 (defun quiver-test-x11-log (format-string &rest args)
   (princ (concat (apply #'format format-string args) "\n") #'external-debugging-output))
@@ -64,7 +65,7 @@
   (if (quiver--current-session)
       (funcall (quiver--renderer-inspect
                 (quiver--session-renderer (quiver--current-session))))
-    (quiver-x11-inspect)))
+    (funcall (quiver--renderer-inspect quiver-test-x11-instance))))
 
 (defun quiver-test-x11-step (stage)
   (condition-case err
@@ -117,6 +118,8 @@
          (with-current-buffer quiver-test-x11-buffer (goto-char (point-min)))
          (quiver-draw (selected-window) quiver-test-x11-source
                       (list quiver-test-x11-target))
+         (setq quiver-test-x11-instance
+               (quiver--session-renderer (quiver--current-session)))
          (quiver-test-x11-refresh)
          (run-at-time 0.5 nil #'quiver-test-x11-step 'inspect))
         ('inspect
@@ -174,7 +177,7 @@
          (run-at-time 0.5 nil #'quiver-test-x11-step 'finish))
         ('finish
          (quiver-test-x11-shot "after")
-         (unless (= 0 (plist-get (quiver-x11-inspect) :window))
+         (unless (= 0 (plist-get (quiver-test-x11-inspect) :window))
            (error "Native surface not released"))
          (with-temp-buffer
            (when (eq 0 (call-process "xwininfo" nil t nil "-id"

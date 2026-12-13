@@ -132,7 +132,9 @@ static void finalize_surface(void *ptr)
 {
     Surface *s = ptr;
     if (s) {
-        clear(s);
+        /* Do not perform synchronous X requests during garbage collection.
+           Closing the connection destroys its windows. */
+        if (s->connection) xcb_disconnect(s->connection);
         free(s);
     }
 }
@@ -220,9 +222,9 @@ static bool find_visual(Surface *s, xcb_visualid_t id)
                 if (v.data->visual_id != id) continue;
                 if (v.data->_class != XCB_VISUAL_CLASS_TRUE_COLOR)
                     return false;
-                s->red_mask = v.data->s->red_mask;
-                s->green_mask = v.data->s->green_mask;
-                s->blue_mask = v.data->s->blue_mask;
+                s->red_mask = v.data->red_mask;
+                s->green_mask = v.data->green_mask;
+                s->blue_mask = v.data->blue_mask;
                 return true;
             }
         }
@@ -277,7 +279,7 @@ static emacs_value module_bind(emacs_env *env, ptrdiff_t nargs, emacs_value *arg
     bool ok = attrs && geom && attrs->_class == XCB_WINDOW_CLASS_INPUT_OUTPUT
         && find_visual(s, attrs->visual);
     if (geom) {
-        s->root = geom->s->root;
+        s->root = geom->root;
         s->parent_depth = geom->depth;
         s->alpha_mask = geom->depth == 32 ? ~(s->red_mask | s->green_mask | s->blue_mask) : 0;
     }
