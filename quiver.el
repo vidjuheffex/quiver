@@ -430,14 +430,15 @@ Only interactive diagnostics and developer conveniences use this lookup."
 (defun quiver--paint (clip curves style flip-y &optional session)
   "Paint CURVES within CLIP using STYLE and FLIP-Y for SESSION.
 Count whether the native layer changed."
-  (let* ((session (or session (quiver--current-session)))
-         (renderer (quiver--session-renderer session))
-         (status (funcall (quiver--renderer-update renderer)
-                          clip (vconcat curves) style flip-y)))
-    (if (eq status :unchanged)
-        (cl-incf quiver--native-skips)
-      (cl-incf quiver--native-updates))
-    status))
+  (let ((session (or session (quiver--current-session))))
+    (when (quiver--session-owned-p session)
+      (let* ((renderer (quiver--session-renderer session))
+             (status (funcall (quiver--renderer-update renderer)
+                              clip (vconcat curves) style flip-y)))
+        (if (eq status :unchanged)
+            (cl-incf quiver--native-skips)
+          (cl-incf quiver--native-updates))
+        status))))
 
 (defun quiver--window-valid-p (session)
   "Return non-nil if SESSION still has a usable window and buffer."
