@@ -2,7 +2,7 @@
  * Copyright (C) 2026 Julian Herrera
  * Assisted-by: ChatGPT:GPT-6.2
  *
- * Development-only PGTK feasibility module. Paint after Emacs's own
+ * Native PGTK renderer for Wayland. Paint after Emacs's own
  * GTK draw handler, not into its backing store. No additional widget,
  * native window, event handler, private Emacs symbol or Wayland proxy.
  */
@@ -326,7 +326,7 @@ static void reg(emacs_env *env,const char *name,ptrdiff_t arity,
 {
     if (pending(env)) return;
     emacs_value args[]={env->intern(env,name),
-        env->make_function(env,arity,arity,fn,"Development-only PGTK probe operation.",NULL)};
+        env->make_function(env,arity,arity,fn,"Native Wayland PGTK renderer operation.",NULL)};
     env->funcall(env,env->intern(env,"fset"),2,args);
 }
 
@@ -336,13 +336,13 @@ int emacs_module_init(struct emacs_runtime *runtime)
     emacs_env *env=runtime->get_environment(runtime);
     if (env->size<(ptrdiff_t)sizeof(*env)) return 2;
     /* Loading the module does not initialize GTK or discover a display. */
-    reg(env,"quiver-pgtk-probe-bind",1,bind_widget);
-    reg(env,"quiver-pgtk-probe-update",4,update);
-    reg(env,"quiver-pgtk-probe-hide",0,hide);
-    reg(env,"quiver-pgtk-probe-clear",0,clear);
-    reg(env,"quiver-pgtk-probe-inspect",0,inspect);
+    reg(env,"quiver-pgtk-bind",1,bind_widget);
+    reg(env,"quiver-pgtk-update",4,update);
+    reg(env,"quiver-pgtk-hide",0,hide);
+    reg(env,"quiver-pgtk-clear",0,clear);
+    reg(env,"quiver-pgtk-inspect",0,inspect);
     if (pending(env)) return 3;
-    emacs_value feature=env->intern(env,"quiver-pgtk-probe-native");
+    emacs_value feature=env->intern(env,"quiver-pgtk-native");
     env->funcall(env,env->intern(env,"provide"),1,&feature);
     return pending(env)?3:0;
 }

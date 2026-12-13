@@ -10,7 +10,7 @@ rsync -rlt --delete \
     /checkout/ /work/quiver/
 cd /work/quiver
 
-bash dev/wayland/build-probe.sh
+bash build.sh
 mode=${1:-desktop}
 if [[ "$mode" != desktop && "$mode" != smoke ]]; then
     echo 'Usage: desktop | smoke' >&2
@@ -107,7 +107,7 @@ echo "Weston outer capture window ready: $outer_window"
 if [[ "$mode" == smoke ]]; then
     if ! timeout --kill-after=5s 120s env -u DISPLAY GDK_BACKEND=wayland \
         dbus-run-session -- emacs -Q --fullscreen -L . \
-        -l dev/wayland/pgtk-probe.el -l tests/quiver-pgtk-probe-smoke.el; then
+        -l tests/quiver-pgtk-native-smoke.el; then
         cat /tmp/quiver-weston.log
         exit 1
     fi
@@ -149,7 +149,7 @@ websockify --web=/usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 &
 web_pid=$!
 pids+=("$web_pid")
 env -u DISPLAY GDK_BACKEND=wayland dbus-run-session -- \
-    emacs -Q --fullscreen -L . -l dev/wayland/pgtk-probe.el \
+    emacs -Q --fullscreen -L . \
     -l examples/quiver-mock.el --eval '(quiver-semantic-demo)' \
     >/tmp/quiver-emacs.log 2>&1 &
 pids+=("$!")

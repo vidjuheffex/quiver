@@ -1,7 +1,7 @@
-;;; quiver-pgtk-probe-smoke.el --- Real Wayland drawing feasibility test -*- lexical-binding: t; -*-
+;;; quiver-pgtk-native-smoke.el --- Real native Wayland integration test -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (require 'quiver)
-(require 'quiver-pgtk-probe)
+(require 'quiver-mode)
 (require 'json)
 
 (defvar quiver-pgtk-test-output
@@ -42,10 +42,10 @@
   ;; In the Weston kiosk lab the sole fullscreen toplevel is at output
   ;; origin (0,0). Assert that geometry instead of assuming screen-global
   ;; Wayland coordinates exist in the production module.
-  (quiver-pgtk-probe-load quiver-pgtk-test-frame quiver--directory)
-  (quiver-pgtk-probe-bind-frame quiver-pgtk-test-frame)
+  (quiver--pgtk-load quiver-pgtk-test-frame quiver--directory)
+  (quiver--pgtk-bind quiver-pgtk-test-frame)
   (unwind-protect
-      (let* ((info (quiver-pgtk-probe-inspect))
+      (let* ((info (quiver-pgtk-inspect))
              (window (selected-window))
              (edges (window-inside-pixel-edges window))
              (range (quiver--make-range quiver-pgtk-test-target quiver-pgtk-test-buffer)))
@@ -67,7 +67,7 @@
                                   (+ (plist-get info :origin-y) (cadr edges)
                                      (floor (/ (+ (nth 1 rect) (nth 3 rect)) 2)))))))
           (quiver--free-range range)))
-    (quiver-pgtk-probe-clear)))
+    (quiver-pgtk-clear)))
 
 (defun quiver-pgtk-test-click-target ()
   (with-current-buffer quiver-pgtk-test-buffer (goto-char (point-min)))
@@ -101,7 +101,7 @@
   (run-at-time 0.75 nil #'quiver-pgtk-test-step stage))
 
 (defun quiver-pgtk-test-assert-drawn (window)
-  (let* ((info (quiver-pgtk-probe-inspect))
+  (let* ((info (quiver-pgtk-inspect))
          (geometry (and quiver--session
                         (quiver--session-last-geometry quiver--session)))
          (edges (window-inside-pixel-edges window))
@@ -111,6 +111,7 @@
                     (- (nth 3 edges) (nth 1 edges)))))
     (unless (and quiver--session
                  (eq (quiver--session-window quiver--session) window)
+                 (eq (quiver--session-renderer quiver--session) quiver--pgtk-renderer)
                  (not (quiver--session-last-error quiver--session))
                  (plist-get info :bound)
                  (plist-get info :active)
@@ -121,7 +122,7 @@
     geometry))
 
 (defun quiver-pgtk-test-assert-cleared ()
-  (let ((info (quiver-pgtk-probe-inspect)))
+  (let ((info (quiver-pgtk-inspect)))
     (when (or quiver--session (plist-get info :bound) (plist-get info :active))
       (error "Retired window left native state: %S" info))))
 
@@ -133,6 +134,16 @@
                       (not (getenv "DISPLAY"))
                       (getenv "WAYLAND_DISPLAY"))
            (error "Not a native Wayland PGTK process"))
+         (unless (and (eq (quiver--renderer-for-system 'pgtk) quiver--pgtk-renderer)
+                      (not (featurep 'quiver-pgtk-native)))
+           (error "Expected installed PGTK registry and lazy module loading"))
+         (let ((directory (make-temp-file "quiver-pgtk-missing-" t)))
+           (unwind-protect
+               (unless (condition-case nil
+                           (progn (quiver--pgtk-load (selected-frame) directory) nil)
+                         (user-error t))
+                 (error "Missing native PGTK module was not rejected"))
+             (delete-directory directory t)))
          (make-directory quiver-pgtk-test-output t)
          (setq quiver-pgtk-test-frame (selected-frame)
                quiver-pgtk-test-buffer (get-buffer-create "*Quiver Wayland probe*")
@@ -185,7 +196,7 @@
          (quiver-pgtk-test-refresh)
          (run-at-time 0.5 nil #'quiver-pgtk-test-step 'inspect))
         ('inspect
-         (let* ((info (quiver-pgtk-probe-inspect))
+         (let* ((info (quiver-pgtk-inspect))
                 (geometry (quiver--session-last-geometry quiver--session))
                 (clip (plist-get geometry :clip))
                 (curves (plist-get geometry :curves)))
@@ -209,7 +220,7 @@
          (redisplay t)
          (run-at-time 0.5 nil #'quiver-pgtk-test-step 'repaint))
         ('repaint
-         (unless (> (plist-get (quiver-pgtk-probe-inspect) :paints)
+         (unless (> (plist-get (quiver-pgtk-inspect) :paints)
                     quiver-pgtk-test-paints)
            (error "Overlay not reapplied on GTK redraw"))
          (quiver-pgtk-test-shot "overlay")
@@ -221,7 +232,7 @@
          (quiver-pgtk-test-log "Physical click passed through native Wayland arrow")
          (quiver-pgtk-test-park-pointer)
          (quiver--hide-surface)
-         (unless (not (plist-get (quiver-pgtk-probe-inspect) :active))
+         (unless (not (plist-get (quiver-pgtk-inspect) :active))
            (error "Overlay did not hide"))
          (quiver-clear)
          (with-current-buffer quiver-pgtk-test-buffer (goto-char (point-min)))
@@ -229,7 +240,7 @@
          (run-at-time 0.5 nil #'quiver-pgtk-test-step 'finish))
         ('finish
          (quiver-pgtk-test-shot "after")
-         (when (plist-get (quiver-pgtk-probe-inspect) :bound)
+         (when (plist-get (quiver-pgtk-inspect) :bound)
            (error "GTK widget not detached"))
          ;; Same independent Cairo pixel verifier used for composited X11.
          (quiver-pgtk-test-log "%s"
@@ -258,7 +269,7 @@
          (set-window-start quiver-pgtk-test-left quiver-pgtk-test-scroll-start)
          (quiver-pgtk-test-next 'scroll-hidden))
         ('scroll-hidden
-         (let ((info (quiver-pgtk-probe-inspect)))
+         (let ((info (quiver-pgtk-inspect)))
            (unless (and (not (pos-visible-in-window-p
                               (car quiver-pgtk-test-source) quiver-pgtk-test-left))
                         quiver--session
@@ -347,7 +358,7 @@
          (make-frame-invisible quiver-pgtk-test-second-frame)
          (quiver-pgtk-test-next 'frame-hidden))
         ('frame-hidden
-         (let ((info (quiver-pgtk-probe-inspect)))
+         (let ((info (quiver-pgtk-inspect)))
            (unless (and quiver--session
                         (not (frame-visible-p quiver-pgtk-test-second-frame))
                         (plist-get info :bound)
@@ -372,15 +383,15 @@
                              (tab-bar-lines . 0))))
          (quiver-pgtk-test-next 'native-bind))
         ('native-bind
-         (quiver-pgtk-probe-bind-frame quiver-pgtk-test-native-frame)
+         (quiver--pgtk-bind quiver-pgtk-test-native-frame)
          (let ((g quiver-pgtk-test-frame-geometry))
-           (quiver-pgtk-probe-update (plist-get g :clip)
+           (quiver-pgtk-update (plist-get g :clip)
                                     (vconcat (plist-get g :curves))
                                     (quiver--style quiver-pgtk-test-native-frame)
                                     quiver-flip-y))
          (quiver-pgtk-test-next 'native-bound))
         ('native-bound
-         (let ((info (quiver-pgtk-probe-inspect)))
+         (let ((info (quiver-pgtk-inspect)))
            (unless (and (not quiver--session)
                         (plist-get info :bound) (plist-get info :active)
                         (> (plist-get info :paints) 0))
@@ -390,7 +401,40 @@
         ('native-destroyed
          (quiver-pgtk-test-assert-cleared)
          (quiver-pgtk-test-log "Frame deletion and independent native widget destruction passed")
-         (quiver-pgtk-test-log "Native Wayland PGTK feasibility passed (Emacs %s, scale %d)"
+         (select-frame-set-input-focus quiver-pgtk-test-frame)
+         (select-window quiver-pgtk-test-left)
+         (set-window-buffer quiver-pgtk-test-left quiver-pgtk-test-buffer)
+         (set-window-start quiver-pgtk-test-left (point-min))
+         (goto-char (car quiver-pgtk-test-source))
+         (setq-local quiver-provider-function
+                     (lambda (_query deliver)
+                       (funcall deliver
+                                (make-quiver-result
+                                 :definition quiver-pgtk-test-source
+                                 :references (list quiver-pgtk-test-target)))
+                       nil))
+         (setq quiver-backend 'auto quiver-highlight-references nil)
+         (quiver-mode 1)
+         (quiver-pgtk-test-next 'semantic-request))
+        ('semantic-request
+         (quiver--observe)
+         (when (and quiver--active (not (quiver--controller-result quiver--active)))
+           (when (timerp (quiver--controller-timer quiver--active))
+             (cancel-timer (quiver--controller-timer quiver--active)))
+           (quiver--request quiver--active))
+         (quiver-pgtk-test-next 'semantic-drawn))
+        ('semantic-drawn
+         (quiver-pgtk-test-assert-drawn quiver-pgtk-test-left)
+         (unless (and (quiver--session-selected-only quiver--session)
+                      quiver--active
+                      (eq (quiver--controller-renderer quiver--active) quiver--session))
+           (error "Semantic auto backend did not own the native drawing"))
+         (quiver-mode -1)
+         (quiver-pgtk-test-next 'semantic-cleared))
+        ('semantic-cleared
+         (quiver-pgtk-test-assert-cleared)
+         (quiver-pgtk-test-log "Installed auto semantic renderer and mode cleanup passed")
+         (quiver-pgtk-test-log "Native Wayland PGTK integration passed (Emacs %s, scale %d)"
                                emacs-version quiver-pgtk-test-scale)
          (kill-emacs 0)))
     (error

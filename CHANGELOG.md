@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Native Wayland/PGTK arrows with Cairo antialiasing and opacity in GTK's
+  existing paint context, without a separate input window or patched Emacs.
+- Explicit PGTK builds using GTK 3 and Cairo; automatic renderer selection
+  and the existing semantic highlighting fallback.
+- Real native Wayland GUI tests on Emacs 30.1 and 31.1 at scales 1 and 2,
+  including scrolling, split/frame lifecycle, pixel blending and input.
+- X11 alpha helper revalidates inconsistent tracking snapshots before
+  retiring an overlay.
+
 ## 0.2.0
 
 - Shared platform renderer interface; unchanged macOS module ABI.
