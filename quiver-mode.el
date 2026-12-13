@@ -1098,7 +1098,10 @@ transitions, including focus return after the last controller retired."
                :cache-hits quiver--cache-hits :cache-misses quiver--cache-misses
                :requests quiver--requests :last-request-ms quiver--last-request-ms
                :native-updates quiver--native-updates
-               :native-skips quiver--native-skips)))
+               :native-skips quiver--native-skips
+               :routing-evaluations quiver--routing-evaluations
+               :routing-cache-hits quiver--routing-cache-hits
+               :routing-glyph-probes quiver--routing-glyph-probes)))
     (message "Quiver performance: %S" stats)
     stats))
 
