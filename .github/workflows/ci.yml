@@ -161,3 +161,28 @@ jobs:
           name: x11-native-evidence
           path: ${{ runner.temp }}/quiver-x11/
           if-no-files-found: ignore
+
+  wayland:
+    name: PGTK / native Wayland feasibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build PGTK and nested Weston lab
+        run: docker build -f dev/wayland/Dockerfile -t quiver-wayland-ci .
+      - name: Verify draw-after rendering, alpha pixels and physical input
+        run: |
+          mkdir -p "$RUNNER_TEMP/quiver-wayland"
+          chmod 777 "$RUNNER_TEMP/quiver-wayland"
+          docker run --init --rm -e QUIVER_PROBE_OUTPUT=/output \
+            -v "$PWD:/checkout:ro" -v "$RUNNER_TEMP/quiver-wayland:/output" \
+            quiver-wayland-ci smoke
+      - name: Save Wayland evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: wayland-probe-evidence
+          path: ${{ runner.temp }}/quiver-wayland/
+          if-no-files-found: ignore

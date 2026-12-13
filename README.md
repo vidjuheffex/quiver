@@ -329,6 +329,8 @@ See the implementation for the renderer, controller, provider and native module 
 
 The graphical renderer contract is in `quiver-renderer.el`; the existing NS adapter retains the same native module ABI. The Linux X11 adapter binds by native window ID, uses a separate checked XCB connection for the child, and can use a compositor-owned ARGB sibling through the optional C helper. See [Linux GUI development](docs/linux-development.md) for the isolated Docker desktop and graphical tests.
 
+The development-only [Wayland/PGTK lab](docs/wayland-development.md) investigates native GTK drawing; installed Wayland support remains highlighting-only.
+
 ## Package development
 
 The proposed MELPA recipe is in [`packaging/melpa/quiver`](packaging/melpa/quiver). It includes the native source and build script but no binaries, tests, or development documentation. MELPA availability is not implied by this recipe. `make package-lint` requires package-lint; `make melpa-smoke` requires package-build and tests the recipe's file list and both snapshot and tagged package builds in an isolated temporary checkout. See [release checklist](docs/releasing.md) for the remaining publication and upstream submission steps.
