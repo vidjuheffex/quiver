@@ -16,6 +16,15 @@ if [[ "$mode" != desktop && "$mode" != smoke ]]; then
     echo 'Usage: desktop | smoke' >&2
     exit 2
 fi
+# Keep logical output geometry fixed; Weston multiplies it by output scale.
+# The outer Xvfb screen and xdotool use physical pixels.
+export QUIVER_WAYLAND_SCALE=${QUIVER_WAYLAND_SCALE:-1}
+case "$QUIVER_WAYLAND_SCALE" in
+    1|2) ;;
+    *) echo 'QUIVER_WAYLAND_SCALE must be 1 or 2' >&2; exit 2 ;;
+esac
+physical_width=$((1440 * QUIVER_WAYLAND_SCALE))
+physical_height=$((1000 * QUIVER_WAYLAND_SCALE))
 export DISPLAY=:97 QUIVER_CAPTURE_DISPLAY=:97
 export XDG_RUNTIME_DIR
 XDG_RUNTIME_DIR=$(mktemp -d /tmp/quiver-wayland.XXXXXX)
@@ -31,7 +40,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-Xvfb "$DISPLAY" -screen 0 1440x1000x24 -nolisten tcp -ac >/tmp/quiver-xvfb.log 2>&1 &
+Xvfb "$DISPLAY" -screen 0 "${physical_width}x${physical_height}x24" -nolisten tcp -ac >/tmp/quiver-xvfb.log 2>&1 &
 pids+=("$!")
 for ((i=0;i<100;i++)); do
     if xdpyinfo >/dev/null 2>&1; then break; fi
@@ -45,7 +54,7 @@ xdpyinfo >/dev/null
 # requests fullscreen.
 env -u WAYLAND_DISPLAY weston --backend=x11 --renderer=pixman \
     --shell=kiosk-shell.so --no-config --idle-time=0 \
-    --width=1440 --height=1000 --socket="$WAYLAND_DISPLAY" \
+    --width=1440 --height=1000 --scale="$QUIVER_WAYLAND_SCALE" --socket="$WAYLAND_DISPLAY" \
     --log=/tmp/quiver-weston.log &
 weston_pid=$!
 pids+=("$weston_pid")
@@ -87,8 +96,8 @@ geometry=$(xwininfo -id "$outer_window")
 printf '%s\n' "$geometry"
 if ! grep -Eq 'Absolute upper-left X:[[:space:]]+0$' <<< "$geometry" ||
    ! grep -Eq 'Absolute upper-left Y:[[:space:]]+0$' <<< "$geometry" ||
-   ! grep -Eq 'Width:[[:space:]]+1440$' <<< "$geometry" ||
-   ! grep -Eq 'Height:[[:space:]]+1000$' <<< "$geometry"; then
+   ! grep -Eq "Width:[[:space:]]+${physical_width}$" <<< "$geometry" ||
+   ! grep -Eq "Height:[[:space:]]+${physical_height}$" <<< "$geometry"; then
     echo "Weston output does not match the dedicated capture screen" >&2
     exit 1
 fi
@@ -96,7 +105,7 @@ timeout 5s xdotool windowfocus --sync "$outer_window"
 echo "Weston outer capture window ready: $outer_window"
 
 if [[ "$mode" == smoke ]]; then
-    if ! timeout --kill-after=5s 75s env -u DISPLAY GDK_BACKEND=wayland \
+    if ! timeout --kill-after=5s 120s env -u DISPLAY GDK_BACKEND=wayland \
         dbus-run-session -- emacs -Q --fullscreen -L . \
         -l dev/wayland/pgtk-probe.el -l tests/quiver-pgtk-probe-smoke.el; then
         cat /tmp/quiver-weston.log

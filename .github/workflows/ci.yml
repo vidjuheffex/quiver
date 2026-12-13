@@ -163,16 +163,25 @@ jobs:
           if-no-files-found: ignore
 
   wayland:
-    name: PGTK / native Wayland feasibility
+    name: PGTK / native Wayland (Emacs ${{ matrix.emacs }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - emacs: '30.1'
+            target: lab30
+          - emacs: '31.1'
+            target: lab31
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build PGTK and nested Weston lab
-        run: docker build -f dev/wayland/Dockerfile -t quiver-wayland-ci .
+        run: docker build --target ${{ matrix.target }} -f dev/wayland/Dockerfile -t quiver-wayland-ci .
       - name: Verify browser desktop and published HTTP port
+        if: matrix.emacs == '30.1'
         run: |
           name=quiver-wayland-browser
           trap 'docker logs "$name" 2>&1 || true; docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
@@ -194,18 +203,26 @@ jobs:
           grep -qi novnc /tmp/quiver-vnc.html
           docker exec "$name" python3 -c 'import socket; s=socket.create_connection(("127.0.0.1",5900),2); assert s.makefile("rb").read(12).startswith(b"RFB "); s.close()'
           docker logs "$name" 2>&1 | grep 'VNC RFB handshake ready'
-      - name: Verify draw-after rendering, alpha pixels and physical input
+      - name: Verify native rendering and lifecycle at scale 1
         if: success() || failure()
         run: |
-          mkdir -p "$RUNNER_TEMP/quiver-wayland"
-          chmod 777 "$RUNNER_TEMP/quiver-wayland"
-          docker run --init --rm -e QUIVER_PROBE_OUTPUT=/output \
-            -v "$PWD:/checkout:ro" -v "$RUNNER_TEMP/quiver-wayland:/output" \
+          mkdir -p "$RUNNER_TEMP/quiver-wayland/scale-1"
+          chmod 777 "$RUNNER_TEMP/quiver-wayland/scale-1"
+          docker run --init --rm -e QUIVER_PROBE_OUTPUT=/output -e QUIVER_WAYLAND_SCALE=1 \
+            -v "$PWD:/checkout:ro" -v "$RUNNER_TEMP/quiver-wayland/scale-1:/output" \
+            quiver-wayland-ci smoke
+      - name: Verify native rendering and lifecycle at scale 2
+        if: success() || failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/quiver-wayland/scale-2"
+          chmod 777 "$RUNNER_TEMP/quiver-wayland/scale-2"
+          docker run --init --rm -e QUIVER_PROBE_OUTPUT=/output -e QUIVER_WAYLAND_SCALE=2 \
+            -v "$PWD:/checkout:ro" -v "$RUNNER_TEMP/quiver-wayland/scale-2:/output" \
             quiver-wayland-ci smoke
       - name: Save Wayland evidence
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: wayland-probe-evidence
+          name: wayland-probe-evidence-${{ matrix.emacs }}
           path: ${{ runner.temp }}/quiver-wayland/
           if-no-files-found: ignore

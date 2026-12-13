@@ -64,15 +64,32 @@ checks both the screenshot and native binding for cleanup.
 
 ## Acceptance and next steps
 
-This is not yet a supported backend. Before moving the native code into
-the installed package, validate frame identity, GTK repaint ordering,
-scrolling, split/window switching, focus, frame resize and destruction,
-HiDPI (including integer-scale 2), and other Wayland compositors such
-as GNOME/Mutter and KDE/KWin. Test both Emacs 30 and 31. Child frames
-and ambiguous GTK widget hierarchies are deliberately rejected.
-The probe uses one normal fullscreen frame at scale 1; CI is the first
-native validation of this exact implementation. No version bump or
-automatic native build is introduced.
+This is not yet a supported backend. The Emacs 30.1 scale-1 probe has
+passed CI with exact Cairo pixels, physical input, scrolling, split
+resize/rebinding, window deletion and buffer replacement. The expanded
+matrix exercises frame identity, hide/show, frame deletion and independent
+GTK destruction on Emacs 30.1 and 31.1 at scales 1 and 2; those additional
+checks require CI validation. Other compositors (GNOME/Mutter, KDE/KWin),
+ordinary non-fullscreen frame resizing, focus transitions and fractional
+scaling remain to be validated. Child frames and ambiguous GTK widget
+hierarchies are deliberately rejected. No version bump or automatic
+native build is introduced.
+
+To reproduce the scale-2 and Emacs 31.1 tests locally:
+
+```sh
+docker compose -f dev/wayland/compose.yaml run --rm -e QUIVER_WAYLAND_SCALE=2 wayland smoke
+docker build --target lab31 -f dev/wayland/Dockerfile -t quiver-wayland:31.1 .
+docker run --init --rm -e QUIVER_WAYLAND_SCALE=2 -v "$PWD:/checkout:ro" quiver-wayland:31.1 smoke
+```
+
+Weston uses the same logical 1440x1000 output in each case. At scale 2,
+Xvfb captures 2880x2000 physical pixels; the test asserts GTK's reported
+scale, scales physical pointer coordinates and compares Cairo pixels
+using the corresponding device scale. No GDK scale override is used.
+The Emacs 31.1 image uses the checksum-pinned official GNU release
+built with PGTK and dynamic modules. The default local image remains
+the Debian Emacs 30.1 package.
 
 ### Startup diagnostics
 
