@@ -17,6 +17,8 @@
 (defvar quiver-pgtk-test-scroll-start nil)
 (defvar quiver-pgtk-test-scale
   (string-to-number (or (getenv "QUIVER_WAYLAND_SCALE") "1")))
+(defvar quiver-pgtk-test-compositor
+  (or (getenv "QUIVER_WAYLAND_COMPOSITOR") "weston"))
 (defvar quiver-pgtk-test-second-frame nil)
 (defvar quiver-pgtk-test-second-window nil)
 (defvar quiver-pgtk-test-native-frame nil)
@@ -39,7 +41,7 @@
                         (expand-file-name (concat name ".png") quiver-pgtk-test-output)))
 
 (defun quiver-pgtk-test-geometry ()
-  ;; In the Weston kiosk lab the sole fullscreen toplevel is at output
+  ;; In the nested single-output lab the fullscreen toplevel is at output
   ;; origin (0,0). Assert that geometry instead of assuming screen-global
   ;; Wayland coordinates exist in the production module.
   (quiver--pgtk-load quiver-pgtk-test-frame quiver--directory)
@@ -60,7 +62,7 @@
                            (= (plist-get info :top-width) 1440)
                            (= (plist-get info :top-height) 1000)
                            rect)
-                (error "Expected fullscreen kiosk frame at requested scale: %S" info))
+                (error "Expected fullscreen frame at requested scale: %S" info))
               (setq quiver-pgtk-test-click
                     (mapcar (lambda (p) (* p quiver-pgtk-test-scale))
                             (list (+ (plist-get info :origin-x) (car edges) (floor (+ (car rect) 2)))
@@ -75,7 +77,7 @@
          (append (mapcar #'number-to-string quiver-pgtk-test-click) '("click" "1"))))
 
 (defun quiver-pgtk-test-park-pointer ()
-  ;; The outer X capture includes Weston's software cursor. Keep it at
+  ;; The outer X capture can include the compositor's software cursor. Keep it at
   ;; the same position, away from the fixture and arrow, in all three
   ;; screenshots so mouse movement cannot masquerade as paint damage.
   (quiver-pgtk-test-run "xdotool" "mousemove"
@@ -134,6 +136,9 @@
                       (not (getenv "DISPLAY"))
                       (getenv "WAYLAND_DISPLAY"))
            (error "Not a native Wayland PGTK process"))
+         (quiver-pgtk-test-log "Testing native Wayland on %s, Emacs %s, scale %d"
+                               quiver-pgtk-test-compositor emacs-version
+                               quiver-pgtk-test-scale)
          (unless (and (eq (quiver--renderer-for-system 'pgtk) quiver--pgtk-renderer)
                       (not (featurep 'quiver-pgtk-native)))
            (error "Expected installed PGTK registry and lazy module loading"))
@@ -434,8 +439,8 @@
         ('semantic-cleared
          (quiver-pgtk-test-assert-cleared)
          (quiver-pgtk-test-log "Installed auto semantic renderer and mode cleanup passed")
-         (quiver-pgtk-test-log "Native Wayland PGTK integration passed (Emacs %s, scale %d)"
-                               emacs-version quiver-pgtk-test-scale)
+         (quiver-pgtk-test-log "Native Wayland PGTK integration passed (%s, Emacs %s, scale %d)"
+                               quiver-pgtk-test-compositor emacs-version quiver-pgtk-test-scale)
          (kill-emacs 0)))
     (error
      (quiver-pgtk-test-log "Wayland probe failed: %S" err)
