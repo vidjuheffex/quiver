@@ -197,6 +197,21 @@
         ('clicked-b
          (quiver-multi-check-click (cadr quiver-multi-entries))
          (mapc #'quiver-multi-same-owner quiver-multi-entries)
+         ;; A click redisplays the actual ARGB parent even when both
+         ;; geometries are unchanged. Verify that cached updates notified
+         ;; damage; the original-overlay pixel comparisons remain decisive.
+         (when (and (eq quiver-multi-expected 'binary)
+                    (equal (getenv "QUIVER_COMPOSITOR") "1"))
+           (dolist (entry quiver-multi-entries)
+             (let ((original (quiver-multi-entry-original entry))
+                   (now (quiver-multi-native entry)))
+               (when (plist-get now :damage-repaint)
+                 (unless (> (plist-get now :repaint-count)
+                            (plist-get original :repaint-count))
+                   (error "Cached redraw did not notify ARGB parent damage"))
+                 (quiver-multi-log "Cached ARGB-parent damage: %d -> %d"
+                                   (plist-get original :repaint-count)
+                                   (plist-get now :repaint-count))))))
          (quiver-multi-log "X11 simultaneous physical clicks passed")
          (quiver-multi-run "xdotool" "mousemove" "10" "10")
          (quiver-multi-shot "before-change")

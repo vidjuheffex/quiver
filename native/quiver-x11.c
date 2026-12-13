@@ -64,12 +64,13 @@ static bool checked(Surface *s, xcb_void_cookie_t cookie)
     return ok;
 }
 
-/* Picom's XRender incremental damage path on Xvfb can repaint the
-   bounding box of an ARGB child as black, even though its bounding shape
-   consists solely of stroke pixels.  Explicitly damage the complete
-   ARGB parent after mapping/unmapping; no parent pixels are written.
-   This also works with a nested ARGB client window.  Keep the optional
-   extensions and checked errors confined to our own connection. */
+/* Picom's XRender incremental damage path on Xvfb can composite an
+   ARGB parent's shaped children as black after the parent repaints,
+   despite the child drawables still containing the correct pixels.
+   Explicitly damage the complete ARGB parent after ordinary editor
+   redraws and native surface transitions; no parent pixels are written.
+   Full parent damage repairs all of its disjoint shaped children at once.
+   Keep the optional extensions and checked errors on our own connection. */
 static bool supports_damage_repaint(Surface *s)
 {
     const xcb_query_extension_reply_t *fixes =
@@ -111,9 +112,15 @@ static void clear(Surface *s)
     /* A separate connection owns exactly this session's resources.
        Closing it also destroys a mapped window after an interrupted update. */
     if (s->connection) {
-        if (s->mapped && s->surface &&
-            checked(s, xcb_unmap_window_checked(s->connection, s->surface)))
-            repaint_parent(s);
+        if (s->surface) {
+            bool was_mapped = s->mapped;
+            /* Complete destruction before notifying the compositor.
+               Disconnecting a still-existing child after the notification
+               could introduce another incremental damage transition. */
+            if (checked(s, xcb_destroy_window_checked(s->connection, s->surface)) &&
+                was_mapped)
+                repaint_parent(s);
+        }
         xcb_disconnect(s->connection);
     }
     s->connection = NULL;
@@ -464,7 +471,13 @@ static emacs_value module_update(emacs_env *env, ptrdiff_t nargs, emacs_value *a
         bool raised;
         if (!ensure_stacking(s, clip, &raised))
             return xerror(s, env, "Quiver X11: bound surface disappeared");
-        if (raised) repaint_parent(s);
+        /* The shared Lisp refresh has just redisplayed Emacs. Even if
+           neither this child nor its stacking changed, a parent XRender
+           repaint can corrupt Picom's cached composition. Notify damage
+           without reallocating the shape or resending its pixels.
+           repaint_parent is a no-op for non-ARGB parents and when the
+           damage extensions are unavailable. There is no idle redraw loop. */
+        repaint_parent(s);
         return env->intern(env, ":unchanged");
     }
 

@@ -192,3 +192,22 @@ ARGB parent of damage. The regression test compares subsequent captures
 against the original valid overlay, including after physical selection.
 All four multi-window scenarios run even when one fails. Fresh CI is
 required to confirm the fix.
+
+The conditional-restacking change alone did not fix the Picom case. The
+second CI artifact showed the exact 517 and 453 original cyan stroke pixels
+turning black on parent redisplay, and the remaining stroke turning black
+after its sibling was cleared. All other new multi-window scenarios passed,
+including simultaneous alpha and isolated alpha-worker failure.
+A smaller local Xvfb/Picom 12.5 experiment with nested 32-bit X windows and
+two shaped cyan children reproduced the failure with a parent XRender fill:
+XGetImage of the children still returned cyan while the composited screen
+was black. A full XDamageAdd on the parent alone restored both strokes;
+changing child depth or explicitly redirecting the children did not prevent
+the corruption. Cached binary redraws now notify ARGB parent damage even
+when the geometry and stacking are unchanged. Explicit clear destroys the
+child before notifying damage. Cached shapes and input regions are retained;
+no parent pixels are written and no idle repaint timer is introduced.
+The real Emacs regression test still checks the original valid stroke pixels
+through selection, style updates and targeted cleanup, and now also checks
+that cached redraws sent the expected damage notifications. Full CI is
+required to validate the production fix.
