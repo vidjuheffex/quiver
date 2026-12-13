@@ -39,34 +39,15 @@ for ((i=0;i<100;i++)); do
 done
 xdpyinfo >/dev/null
 
-# Weston waits for a fullscreen map/configure acknowledgement from the
-# outer X11 window manager. Xvfb alone cannot provide that handshake.
-openbox >/tmp/quiver-openbox.log 2>&1 &
-wm_pid=$!
-pids+=("$wm_pid")
-wm_ready() {
-    xprop -root _NET_SUPPORTED | grep -q _NET_WM_STATE_FULLSCREEN
-}
-for ((i=0;i<100;i++)); do
-    if wm_ready; then break; fi
-    if ! kill -0 "$wm_pid" 2>/dev/null; then
-        cat /tmp/quiver-openbox.log
-        exit 1
-    fi
-    sleep .1
-done
-if ! wm_ready; then
-    echo "Outer X11 window manager did not advertise fullscreen support" >&2
-    cat /tmp/quiver-openbox.log
-    exit 1
-fi
-echo "Outer X11 window manager ready"
-
-# Weston 14 supports a software renderer and a kiosk shell, giving a
-# deterministic fullscreen output. No Xwayland server is launched.
+# The outer display is dedicated to Weston and has no window manager.
+# Weston 14's X11 fullscreen startup waits for both MapNotify and
+# ConfigureNotify, and can hang indefinitely when the requested geometry
+# is already the size of the output. Its normal window is created at
+# (0,0), border width zero, so the screen-sized window suffices here.
+# Only the *Wayland client* below requests fullscreen.
 env -u WAYLAND_DISPLAY weston --backend=x11 --renderer=pixman \
     --shell=kiosk-shell.so --no-config --idle-time=0 \
-    --width=1440 --height=1000 --fullscreen --socket="$WAYLAND_DISPLAY" \
+    --width=1440 --height=1000 --socket="$WAYLAND_DISPLAY" \
     --log=/tmp/quiver-weston.log &
 weston_pid=$!
 pids+=("$weston_pid")
@@ -74,14 +55,15 @@ wayland_ready() {
     [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] &&
         timeout 2s env -u DISPLAY wayland-info >/tmp/quiver-wayland-info.log 2>&1
 }
-for ((i=0;i<150;i++)); do
+deadline=$((SECONDS + 20))
+while ((SECONDS < deadline)); do
     if wayland_ready; then break; fi
     if ! kill -0 "$weston_pid" 2>/dev/null; then cat /tmp/quiver-weston.log; exit 1; fi
     sleep .1
 done
 if ! wayland_ready; then
     echo "Weston did not expose a usable Wayland display" >&2
-    for log in /tmp/quiver-xvfb.log /tmp/quiver-openbox.log /tmp/quiver-weston.log /tmp/quiver-wayland-info.log; do
+    for log in /tmp/quiver-xvfb.log /tmp/quiver-weston.log /tmp/quiver-wayland-info.log; do
         if [[ -f "$log" ]]; then
             echo "=== $log ==="
             cat "$log"
@@ -90,6 +72,184 @@ if ! wayland_ready; then
     exit 1
 fi
 echo "Native Wayland socket ready: $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+
+# Verify the capture/input transport really covers the output. The
+# kiosk screenshot tests require a 1440x1000 image with no outer offset.
+# Focus the compositor explicitly since there is no outer WM.
+outer_window=""
+for ((i=0;i<50;i++)); do
+    outer_window=$(xdotool search --onlyvisible --class '^Weston Compositor
+
+if [[ "$mode" == smoke ]]; then
+    if ! timeout --kill-after=5s 75s env -u DISPLAY GDK_BACKEND=wayland \
+        dbus-run-session -- emacs -Q --fullscreen -L . \
+        -l dev/wayland/pgtk-probe.el -l tests/quiver-pgtk-probe-smoke.el; then
+        cat /tmp/quiver-weston.log
+        exit 1
+    fi
+    exit 0
+fi
+
+# The passwordless VNC socket is confined to the container; only its
+# browser endpoint is published on host loopback by Compose.
+x11vnc -display "$DISPLAY" -localhost -rfbport 5900 \
+    -forever -shared -nopw -noxdamage -quiet >/tmp/quiver-vnc.log 2>&1 &
+pids+=("$!")
+websockify --web=/usr/share/novnc 0.0.0.0:6080 localhost:5900 &
+web_pid=$!
+pids+=("$web_pid")
+env -u DISPLAY GDK_BACKEND=wayland dbus-run-session -- \
+    emacs -Q --fullscreen -L . -l dev/wayland/pgtk-probe.el \
+    -l examples/quiver-mock.el --eval '(quiver-semantic-demo)' \
+    >/tmp/quiver-emacs.log 2>&1 &
+pids+=("$!")
+emacs_pid=$!
+# Report readiness only after the HTTP frontend really responds.
+for ((i=0;i<100;i++)); do
+    if python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:6080/vnc.html", timeout=1).close()' 2>/dev/null; then
+        echo "noVNC HTTP frontend ready on port 6080"
+        break
+    fi
+    if ! kill -0 "$web_pid" "$weston_pid" "$emacs_pid" 2>/dev/null; then
+        cat /tmp/quiver-weston.log /tmp/quiver-emacs.log /tmp/quiver-vnc.log
+        exit 1
+    fi
+    sleep .1
+done
+python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:6080/vnc.html", timeout=2).close()'
+# If a critical process exits, don't leave a dead graphical session
+# behind a healthy-looking HTTP server.
+if wait -n "$web_pid" "$weston_pid" "$emacs_pid"; then
+    echo "A graphical lab process exited" >&2
+else
+    echo "A graphical lab process failed" >&2
+fi
+cat /tmp/quiver-weston.log /tmp/quiver-emacs.log /tmp/quiver-vnc.log
+exit 1
+ 2>/dev/null | head -n1 || true)
+    if [[ -n "$outer_window" ]]; then break; fi
+    sleep .1
+done
+if [[ -z "$outer_window" ]]; then
+    echo "No mapped Weston output window" >&2
+    xwininfo -root -tree
+    exit 1
+fi
+geometry=$(xwininfo -id "$outer_window")
+printf '%s\n' "$geometry"
+if ! grep -Eq 'Absolute upper-left X:[[:space:]]+0
+
+if [[ "$mode" == smoke ]]; then
+    if ! timeout --kill-after=5s 75s env -u DISPLAY GDK_BACKEND=wayland \
+        dbus-run-session -- emacs -Q --fullscreen -L . \
+        -l dev/wayland/pgtk-probe.el -l tests/quiver-pgtk-probe-smoke.el; then
+        cat /tmp/quiver-weston.log
+        exit 1
+    fi
+    exit 0
+fi
+
+# The passwordless VNC socket is confined to the container; only its
+# browser endpoint is published on host loopback by Compose.
+x11vnc -display "$DISPLAY" -localhost -rfbport 5900 \
+    -forever -shared -nopw -noxdamage -quiet >/tmp/quiver-vnc.log 2>&1 &
+pids+=("$!")
+websockify --web=/usr/share/novnc 0.0.0.0:6080 localhost:5900 &
+web_pid=$!
+pids+=("$web_pid")
+env -u DISPLAY GDK_BACKEND=wayland dbus-run-session -- \
+    emacs -Q --fullscreen -L . -l dev/wayland/pgtk-probe.el \
+    -l examples/quiver-mock.el --eval '(quiver-semantic-demo)' \
+    >/tmp/quiver-emacs.log 2>&1 &
+pids+=("$!")
+wait "$web_pid"
+ <<< "$geometry" ||
+   ! grep -Eq 'Absolute upper-left Y:[[:space:]]+0
+
+if [[ "$mode" == smoke ]]; then
+    if ! timeout --kill-after=5s 75s env -u DISPLAY GDK_BACKEND=wayland \
+        dbus-run-session -- emacs -Q --fullscreen -L . \
+        -l dev/wayland/pgtk-probe.el -l tests/quiver-pgtk-probe-smoke.el; then
+        cat /tmp/quiver-weston.log
+        exit 1
+    fi
+    exit 0
+fi
+
+# The passwordless VNC socket is confined to the container; only its
+# browser endpoint is published on host loopback by Compose.
+x11vnc -display "$DISPLAY" -localhost -rfbport 5900 \
+    -forever -shared -nopw -noxdamage -quiet >/tmp/quiver-vnc.log 2>&1 &
+pids+=("$!")
+websockify --web=/usr/share/novnc 0.0.0.0:6080 localhost:5900 &
+web_pid=$!
+pids+=("$web_pid")
+env -u DISPLAY GDK_BACKEND=wayland dbus-run-session -- \
+    emacs -Q --fullscreen -L . -l dev/wayland/pgtk-probe.el \
+    -l examples/quiver-mock.el --eval '(quiver-semantic-demo)' \
+    >/tmp/quiver-emacs.log 2>&1 &
+pids+=("$!")
+wait "$web_pid"
+ <<< "$geometry" ||
+   ! grep -Eq 'Width:[[:space:]]+1440
+
+if [[ "$mode" == smoke ]]; then
+    if ! timeout --kill-after=5s 75s env -u DISPLAY GDK_BACKEND=wayland \
+        dbus-run-session -- emacs -Q --fullscreen -L . \
+        -l dev/wayland/pgtk-probe.el -l tests/quiver-pgtk-probe-smoke.el; then
+        cat /tmp/quiver-weston.log
+        exit 1
+    fi
+    exit 0
+fi
+
+# The passwordless VNC socket is confined to the container; only its
+# browser endpoint is published on host loopback by Compose.
+x11vnc -display "$DISPLAY" -localhost -rfbport 5900 \
+    -forever -shared -nopw -noxdamage -quiet >/tmp/quiver-vnc.log 2>&1 &
+pids+=("$!")
+websockify --web=/usr/share/novnc 0.0.0.0:6080 localhost:5900 &
+web_pid=$!
+pids+=("$web_pid")
+env -u DISPLAY GDK_BACKEND=wayland dbus-run-session -- \
+    emacs -Q --fullscreen -L . -l dev/wayland/pgtk-probe.el \
+    -l examples/quiver-mock.el --eval '(quiver-semantic-demo)' \
+    >/tmp/quiver-emacs.log 2>&1 &
+pids+=("$!")
+wait "$web_pid"
+ <<< "$geometry" ||
+   ! grep -Eq 'Height:[[:space:]]+1000
+
+if [[ "$mode" == smoke ]]; then
+    if ! timeout --kill-after=5s 75s env -u DISPLAY GDK_BACKEND=wayland \
+        dbus-run-session -- emacs -Q --fullscreen -L . \
+        -l dev/wayland/pgtk-probe.el -l tests/quiver-pgtk-probe-smoke.el; then
+        cat /tmp/quiver-weston.log
+        exit 1
+    fi
+    exit 0
+fi
+
+# The passwordless VNC socket is confined to the container; only its
+# browser endpoint is published on host loopback by Compose.
+x11vnc -display "$DISPLAY" -localhost -rfbport 5900 \
+    -forever -shared -nopw -noxdamage -quiet >/tmp/quiver-vnc.log 2>&1 &
+pids+=("$!")
+websockify --web=/usr/share/novnc 0.0.0.0:6080 localhost:5900 &
+web_pid=$!
+pids+=("$web_pid")
+env -u DISPLAY GDK_BACKEND=wayland dbus-run-session -- \
+    emacs -Q --fullscreen -L . -l dev/wayland/pgtk-probe.el \
+    -l examples/quiver-mock.el --eval '(quiver-semantic-demo)' \
+    >/tmp/quiver-emacs.log 2>&1 &
+pids+=("$!")
+wait "$web_pid"
+ <<< "$geometry"; then
+    echo "Weston output does not match the dedicated capture screen" >&2
+    exit 1
+fi
+timeout 5s xdotool windowfocus --sync "$outer_window"
+echo "Weston outer capture window ready: $outer_window"
 
 if [[ "$mode" == smoke ]]; then
     if ! timeout --kill-after=5s 75s env -u DISPLAY GDK_BACKEND=wayland \
