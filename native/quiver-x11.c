@@ -64,13 +64,10 @@ static bool checked(Surface *s, xcb_void_cookie_t cookie)
     return ok;
 }
 
-/* Picom's XRender incremental damage path on Xvfb can composite an
-   ARGB parent's shaped children as black after the parent repaints,
-   despite the child drawables still containing the correct pixels.
-   Explicitly damage the complete ARGB parent after ordinary editor
-   redraws and native surface transitions; no parent pixels are written.
-   Full parent damage repairs all of its disjoint shaped children at once.
-   Keep the optional extensions and checked errors on our own connection. */
+/* The legacy shaped-child path uses full ARGB-parent damage after
+   actual surface transitions. This can repair incremental repaint
+   artifacts but is not sufficient for all compositors. Prefer the
+   separately composited sibling when the helper is available. */
 static bool supports_damage_repaint(Surface *s)
 {
     const xcb_query_extension_reply_t *fixes =
@@ -471,13 +468,7 @@ static emacs_value module_update(emacs_env *env, ptrdiff_t nargs, emacs_value *a
         bool raised;
         if (!ensure_stacking(s, clip, &raised))
             return xerror(s, env, "Quiver X11: bound surface disappeared");
-        /* The shared Lisp refresh has just redisplayed Emacs. Even if
-           neither this child nor its stacking changed, a parent XRender
-           repaint can corrupt Picom's cached composition. Notify damage
-           without reallocating the shape or resending its pixels.
-           repaint_parent is a no-op for non-ARGB parents and when the
-           damage extensions are unavailable. There is no idle redraw loop. */
-        repaint_parent(s);
+        if (raised) repaint_parent(s);
         return env->intern(env, ":unchanged");
     }
 
@@ -564,6 +555,33 @@ static emacs_value module_clear(emacs_env *env, ptrdiff_t n, emacs_value *args, 
     return env->intern(env, "t");
 }
 
+/* Query the compositor selection of the parent's actual X screen,
+   not the preferred screen of an unrelated display connection. */
+static bool has_compositor(Surface *s)
+{
+    if (!s->connection || !s->root) return false;
+    int screen = 0;
+    xcb_screen_iterator_t it =
+        xcb_setup_roots_iterator(xcb_get_setup(s->connection));
+    for (; it.rem && it.data->root != s->root; xcb_screen_next(&it))
+        ++screen;
+    if (!it.rem) return false;
+    char name[64];
+    int length = snprintf(name, sizeof(name), "_NET_WM_CM_S%d", screen);
+    if (length < 0 || (size_t)length >= sizeof(name)) return false;
+    xcb_intern_atom_reply_t *atom = xcb_intern_atom_reply(
+        s->connection, xcb_intern_atom(s->connection, 1, (uint16_t)length, name), NULL);
+    if (!atom) return false;
+    xcb_atom_t id = atom->atom;
+    free(atom);
+    if (id == XCB_ATOM_NONE) return false;
+    xcb_get_selection_owner_reply_t *owner = xcb_get_selection_owner_reply(
+        s->connection, xcb_get_selection_owner(s->connection, id), NULL);
+    bool present = owner && owner->owner != XCB_NONE;
+    free(owner);
+    return present;
+}
+
 static emacs_value module_inspect(emacs_env *env, ptrdiff_t n, emacs_value *args, void *data)
 {
     (void)n; (void)data;
@@ -598,7 +616,9 @@ static emacs_value module_inspect(emacs_env *env, ptrdiff_t n, emacs_value *args
         env->intern(env, ":parent-depth"), env->make_integer(env, s->parent_depth),
         env->intern(env, ":damage-repaint"), env->intern(env, s->damage_repaint ? "t" : "nil"),
         env->intern(env, ":repaint-count"), env->make_integer(env, s->repaint_count),
-        env->intern(env, ":opacity-mode"), env->intern(env, "binary")
+        env->intern(env, ":opacity-mode"), env->intern(env, "binary"),
+        env->intern(env, ":placement"), env->intern(env, "child"),
+        env->intern(env, ":composited"), env->intern(env, has_compositor(s) ? "t" : "nil")
     };
     return env->funcall(env, env->intern(env, "list"),
                          (ptrdiff_t)(sizeof(info)/sizeof(info[0])), info);

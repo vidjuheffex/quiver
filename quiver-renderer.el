@@ -26,7 +26,7 @@
 (require 'cl-lib)
 
 (defvar quiver-x11-rendering)
-(declare-function quiver--x11-alpha-backend "quiver-x11-alpha" ())
+(declare-function quiver--x11-alpha-backend "quiver-x11-alpha" (mode))
 
 (declare-function quiver-native-bind "quiver-native" (title))
 (declare-function quiver-native-update "quiver-native" (clip curves style flip-y))
@@ -157,7 +157,7 @@ its original title.  The module keeps only a weak reference to the native view."
                   (setq handle nil))))
      :inspect (lambda ()
                 (if handle (quiver-x11-inspect handle)
-                  '(:window 0 :mapped nil :opacity-mode binary))))))
+                  '(:window 0 :mapped nil :opacity-mode binary :placement child))))))
 
 (defconst quiver--x11-renderer
   (quiver--renderer-create
@@ -247,13 +247,13 @@ Do not touch the currently attached surface."
     (unless renderer
       (user-error "Quiver has no graphical renderer for %s"
                   (or (window-system frame) "terminal frames")))
-    ;; Keep the registered child adapter unchanged, including for tests and
-    ;; callers that substitute another renderer.  Load the optional helper
-    ;; adapter only when explicitly requested for a real X11 session.
+    ;; Real X11 sessions choose the compositor-aware transport for both
+    ;; stroke modes. A substituted test descriptor remains unchanged.
+    ;; The instance binds the child first and starts a sibling only when
+    ;; the actual screen has a compositor and the helper is installed.
     (when (and (eq renderer quiver--x11-renderer)
-               (eq quiver-x11-rendering 'alpha)
                (require 'quiver-x11-alpha nil t))
-      (setq renderer (quiver--x11-alpha-backend)))
+      (setq renderer (quiver--x11-alpha-backend quiver-x11-rendering)))
     (funcall (quiver--renderer-load renderer) frame directory)
     renderer))
 
