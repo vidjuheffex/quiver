@@ -100,12 +100,21 @@ Lanes compress when the window has insufficient room."
 ;; Range markers are owned by the session.  START advances on an insertion
 ;; exactly at its position, END does not.  Insertions outside a range therefore
 ;; do not accidentally become part of that range.
+(cl-defstruct quiver-document
+  "Source document revision and connection captured before a semantic request."
+  buffer tick file bounds provider context-function context)
+
+(cl-defstruct quiver-location
+  "A half-open integer RANGE in a captured DOCUMENT."
+  document range)
+
 (cl-defstruct (quiver--range (:constructor quiver--range-create))
   start end)
 
 (cl-defstruct (quiver--session (:constructor quiver--session-create))
   window buffer source targets renderer automatic calibration last-geometry last-error
-  geometry-key geometry-timer status-function timer refreshing independent spanning)
+  geometry-key geometry-timer status-function timer refreshing independent spanning
+  validity-function)
 
 (cl-defstruct (quiver--placement (:constructor quiver--placement-create))
   "A visible semantic range's window, frame-relative edges and local rectangle."
@@ -136,6 +145,28 @@ Singleton renderer descriptors cannot coexist with other sessions.")
         (error "Range is empty or outside the accessible buffer: %S" range))
       (quiver--range-create :start (copy-marker start t)
                                     :end (copy-marker end nil)))))
+
+(defun quiver--make-endpoint-range (endpoint buffer spanning)
+  "Copy ENDPOINT to markers, permitting qualified endpoints only if SPANNING."
+  (if (quiver-location-p endpoint)
+      (progn
+        (unless spanning (error "Document-qualified endpoint requires spanning"))
+        (quiver--make-range (quiver-location-range endpoint)
+                           (quiver-document-buffer (quiver-location-document endpoint))))
+    (quiver--make-range endpoint buffer)))
+
+(defun quiver--range-buffer (range)
+  "Return the live marker buffer of RANGE, if any."
+  (when (quiver--range-p range)
+    (marker-buffer (quiver--range-start range))))
+
+(defun quiver--session-buffers (session)
+  "Return the owner and all endpoint buffers of SESSION."
+  (delete-dups
+   (delq nil (cons (quiver--session-buffer session)
+                   (mapcar #'quiver--range-buffer
+                           (cons (quiver--session-source session)
+                                 (quiver--session-targets session)))))))
 
 (defun quiver--free-range (range)
   "Release both markers owned by RANGE, if non-nil."
@@ -413,15 +444,15 @@ by buffer position, then require a real glyph rectangle."
                         (quiver--edge-width edges) (quiver--edge-height edges)))
 
 (defun quiver--spanning-layout (session)
-  "Return same-document text clips in SESSION's frame, owner first.
-The window order is deterministic for the current layout.  Do not
-select windows or search other frames, buffers or minibuffers."
+  "Return endpoint-document text clips in SESSION's frame, owner first.
+The order is deterministic.  Never select windows, open files or
+search other frames or minibuffers."
   (let ((owner (quiver--session-window session))
-        (buffer (quiver--session-buffer session)))
+        (buffers (quiver--session-buffers session)))
     (cl-loop for window in (window-list (window-frame owner) 'never owner)
              when (and (window-live-p window)
                        (not (window-minibuffer-p window))
-                       (eq (window-buffer window) buffer))
+                       (memq (window-buffer window) buffers))
              collect (cons window (window-inside-pixel-edges window)))))
 
 (defun quiver--place-range (range layout)
@@ -481,7 +512,7 @@ markers or native resources."
     (list :clip (quiver--edges-to-clip edges) :curves curves :source source)))
 
 (defun quiver--spanning-geometry (session limit)
-  "Compute same-document geometry for SESSION across ordinary splits.
+  "Compute endpoint geometry for SESSION across ordinary splits.
 Use one placement per semantic endpoint, preferring the owner window.
 If the owner lacks a reference, prefer a placement alongside the
 definition before considering other windows.  Local curves retain their
@@ -672,7 +703,9 @@ Manual sessions remain pinned to their window even when another split is
 selected.  Automatic sessions must still belong to the current scope."
   (when (quiver--session-owned-p session)
     (cond
-     ((not (quiver--window-valid-p session))
+     ((or (not (quiver--window-valid-p session))
+          (let ((validate (quiver--session-validity-function session)))
+            (and validate (not (funcall validate)))))
       (quiver--clear-session session)
       nil)
      ((or (not (eq (frame-visible-p
@@ -756,10 +789,10 @@ With no EXPECTED, refresh the current session for developer convenience."
     (quiver--queue-session (cdr entry))))
 
 (defun quiver--buffer-changed (&rest _)
-  "Queue only sessions displaying the edited buffer."
+  "Queue only sessions whose owner or endpoints use the edited buffer."
   (dolist (entry quiver--sessions)
     (let ((session (cdr entry)))
-      (when (eq (current-buffer) (quiver--session-buffer session))
+      (when (memq (current-buffer) (quiver--session-buffers session))
         (quiver--queue-session session)))))
 
 (defun quiver--window-scrolled (window &rest _)
@@ -773,7 +806,8 @@ An ordinary local drawing still observes only its own window's scroll."
                      (window-live-p owner)
                      (window-live-p window)
                      (eq (window-frame owner) (window-frame window))
-                     (eq (quiver--session-buffer session) (window-buffer window))))
+                     (memq (window-buffer window)
+                           (quiver--session-buffers session))))
         (quiver--queue-session session)))))
 
 (defun quiver--poll-geometry (expected)
@@ -811,7 +845,7 @@ geometry key is sampled on the Emacs thread, never from a GTK callback."
   "Retire sessions displaying the buffer that changes mode or dies."
   (let ((buffer (current-buffer)))
     (quiver--clear-matching
-     (lambda (session) (eq buffer (quiver--session-buffer session))))))
+     (lambda (session) (memq buffer (quiver--session-buffers session))))))
 
 (defun quiver--install-hooks (buffer)
   "Install shared renderer hooks and BUFFER-local lifecycle hooks."
@@ -834,7 +868,7 @@ geometry key is sampled on the Emacs thread, never from a GTK callback."
   (dolist (buffer buffers)
     (when (and (buffer-live-p buffer)
                (not (cl-some (lambda (entry)
-                               (eq buffer (quiver--session-buffer (cdr entry))))
+                               (memq buffer (quiver--session-buffers (cdr entry))))
                              quiver--sessions)))
       (with-current-buffer buffer
         (remove-hook 'after-change-functions #'quiver--buffer-changed t)
@@ -874,7 +908,7 @@ geometry key is sampled on the Emacs thread, never from a GTK callback."
     ;; Invalidate every retiring owner before running backend callbacks.
     (setq quiver--sessions (nreverse retained))
     (quiver--remove-unused-hooks
-     (delete-dups (mapcar #'quiver--session-buffer retired)))
+     (delete-dups (apply #'append (mapcar #'quiver--session-buffers retired))))
     (dolist (session retired)
       (quiver--release-session session))))
 
@@ -903,7 +937,7 @@ Only factory-backed independent renderers may coexist."
   "Attach a drawing session to WINDOW for SOURCE and TARGETS.
 When REPLACE-ALL is non-nil, preserve the manual API's replacement
 semantics.  Otherwise never displace any existing owner.
-Private SPANNING permits same-document placements in other splits."
+Private SPANNING permits document-qualified placements in other splits."
   (unless (and (window-live-p window) (not (window-minibuffer-p window)))
     (user-error "Choose a live ordinary window"))
   (let* ((buffer (window-buffer window))
@@ -913,9 +947,9 @@ Private SPANNING permits same-document placements in other splits."
          source-range target-ranges session ok)
     (unwind-protect
         (progn
-          (setq source-range (quiver--make-range source buffer))
+          (setq source-range (quiver--make-endpoint-range source buffer spanning))
           (dolist (range targets)
-            (push (quiver--make-range range buffer) target-ranges))
+            (push (quiver--make-endpoint-range range buffer spanning) target-ranges))
           (unless (or replace-all
                       (quiver--session-slot-available-p window descriptor))
             (user-error "Another drawing session owns the native renderer"))
@@ -942,7 +976,7 @@ Private SPANNING permits same-document placements in other splits."
             (funcall (quiver--renderer-bind renderer) frame)
             (unless (quiver--session-owned-p session)
               (error "Drawing session retired during native attachment"))
-            (quiver--install-hooks buffer)
+            (mapc #'quiver--install-hooks (quiver--session-buffers session))
             (quiver--watch-geometry session)
             (unless (quiver--session-owned-p session)
               (error "Drawing session retired during geometry inspection"))
