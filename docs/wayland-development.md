@@ -121,9 +121,12 @@ capture window at the required geometry, and uploads screenshots, startup
 logs and client Wayland protocol traces for Mutter/KWin. The KWin lab
 removes the Debian binary's unnecessary CAP_SYS_NICE file capability at
 image build time so it can run without elevating Docker privileges.
-Pointer tests allow separate event-loop turns for motion, press and
-release and still require both baseline and overlay clicks to hit the
-same token. These tests are nested-compositor integration checks, not
+Pointer tests inject absolute XTEST motion instead of XWarpPointer
+(xdotool's absolute mousemove). Mutter 48.7 forwarded button events
+but not the warp as Wayland pointer motion in the initial CI run.
+The helper verifies the outer pointer position and the existing tests
+require both baseline and overlay clicks to hit the same token.
+Motion, press and release run in separate event-loop turns. These tests are nested-compositor integration checks, not
 hardware-accelerated, GNOME Shell or Plasma session tests. The existing
 Weston Emacs 30/31 and 1x/2x matrix remains unchanged in scope.
 

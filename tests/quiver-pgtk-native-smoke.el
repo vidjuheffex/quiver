@@ -71,6 +71,12 @@
           (quiver--free-range range)))
     (quiver-pgtk-clear)))
 
+(defun quiver-pgtk-test-move-pointer (x y)
+  ;; xdotool mousemove uses XWarpPointer, which the nested Mutter backend
+  ;; did not forward as Wayland motion. Use XTEST, like the button events.
+  (quiver-pgtk-test-run "python3" "tests/quiver-pgtk-pointer.py"
+                         (number-to-string x) (number-to-string y)))
+
 (defun quiver-pgtk-test-click-target (next-stage)
   ;; Moving and pressing in one X request burst can race a nested
   ;; compositor's Wayland pointer focus update. Give the compositor and
@@ -78,8 +84,7 @@
   (with-current-buffer quiver-pgtk-test-buffer (goto-char (point-min)))
   (when-let* ((capture (getenv "QUIVER_CAPTURE_WINDOW")))
     (quiver-pgtk-test-run "xdotool" "windowfocus" "--sync" capture))
-  (apply #'quiver-pgtk-test-run "xdotool" "mousemove"
-         (mapcar #'number-to-string quiver-pgtk-test-click))
+  (apply #'quiver-pgtk-test-move-pointer quiver-pgtk-test-click)
   (run-at-time 0.35 nil #'quiver-pgtk-test-step
                (list 'pointer-click next-stage)))
 
@@ -98,9 +103,8 @@
   ;; The outer X capture can include the compositor's software cursor. Keep it at
   ;; the same position, away from the fixture and arrow, in all three
   ;; screenshots so mouse movement cannot masquerade as paint damage.
-  (quiver-pgtk-test-run "xdotool" "mousemove"
-                         (number-to-string (* 1300 quiver-pgtk-test-scale))
-                         (number-to-string (* 900 quiver-pgtk-test-scale))))
+  (quiver-pgtk-test-move-pointer (* 1300 quiver-pgtk-test-scale)
+                                 (* 900 quiver-pgtk-test-scale)))
 
 (defun quiver-pgtk-test-hit-p ()
   (and (eq (selected-frame) quiver-pgtk-test-frame)
