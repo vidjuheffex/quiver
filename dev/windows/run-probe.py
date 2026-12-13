@@ -1160,9 +1160,8 @@ def independent_frames(emacs, helper, out):
                      "Could not focus independent Win32 client")
             wait_for(lambda: all(not user.IsWindowVisible(hwnd) for hwnd in overlays),
                      "External client retained an Emacs overlay")
-            wait_for(lambda: (root / "frame-focus-lost.txt").exists(),
+            wait_for(lambda: (root / "frame-focus-lost.txt").read_text().strip() == "retired",
                      "External focus loss did not retire semantic owners")
-            assert (root / "frame-focus-lost.txt").read_text().strip() == "retired"
             wait_for(lambda: all(not user.IsWindow(hwnd) for hwnd in overlays),
                      "Retired frame overlays were not destroyed")
             print("Win32 external focus retired both independent native owners", flush=True)
