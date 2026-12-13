@@ -283,8 +283,7 @@ This never moves point, selects a window, or installs mouse bindings."
   "Capture WINDOW's eligible document and activation state.
 Default to the selected window; never select a window to inspect it."
   (let ((window (or window (selected-window))))
-    (when (and (window-live-p window)
-               (memq window (quiver--annotation-windows)))
+    (when (quiver--semantic-window-p window)
       (with-current-buffer (window-buffer window)
         (when (and quiver-mode (functionp quiver-provider-function))
           (condition-case err
@@ -575,18 +574,21 @@ A retired controller or session must never clear a newer surface."
          (references (quiver-result-references result)))
     (with-current-buffer (quiver-query-buffer query)
       (when (and (quiver--controller-owned-p state)
-                 (quiver--semantic-window-p (quiver-query-window query))
                  (not (quiver--controller-renderer state))
                  (quiver--native-slot-available-p state)
-                 (eq quiver-backend 'auto) definition references)
+                 (eq quiver-backend 'auto) definition references
+                 (quiver--binding-current-p state))
         (condition-case err
             (let ((session (quiver--draw-session (quiver-query-window query)
                                                  definition references)))
-              (setf (quiver--session-automatic session) t
-                    (quiver--session-status-function session)
-                    (lambda (owner failure)
-                      (quiver--native-status state owner failure))
-                    (quiver--controller-renderer state) session))
+              (if (and (quiver--session-owned-p session)
+                       (quiver--binding-current-p state))
+                  (setf (quiver--session-automatic session) t
+                        (quiver--session-status-function session)
+                        (lambda (owner failure)
+                          (quiver--native-status state owner failure))
+                        (quiver--controller-renderer state) session)
+                (quiver--clear-session session)))
           (error
            (setf (quiver--controller-render-error state) err)
            (quiver--schedule-native-retry state)))))))
@@ -631,7 +633,8 @@ is ready; retry without contacting the provider when its slot is free."
           (if (quiver--controller-render-error state)
               (quiver--schedule-native-retry state)
             (quiver--try-native state))))
-        (quiver--sync-highlights state)))))
+        (when (quiver--controller-owned-p state)
+          (quiver--sync-highlights state))))))
 
 (defun quiver--annotate (state _result)
   "Display the accepted binding in STATE, with immediate highlight fallback."
