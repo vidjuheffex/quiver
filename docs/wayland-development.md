@@ -140,12 +140,22 @@ stroke coverage, interior alpha blending, unchanged background outside
 a narrow resampling envelope and cleanup; integer output tests retain
 their existing exact pixel assertions.
 
+KWin's workspace may reset the initial command-line scale, so the lab
+applies 150% through `kscreen-doctor` after the Wayland socket becomes
+available and requires the reported logical dimensions and integer
+backing scale before launching Emacs.
+
 The mixed-DPI run moves the same fullscreen Emacs frame and live
 manual drawing session from the left monitor to the right monitor and
 back via Mutter's Super+Shift+Right/Left shortcuts. The test asserts
 actual GTK scale changes, new paint callbacks and clip geometry without
 manual refresh/rebinding after the move, plus visible arrow placement
 and cleanup on the two physical outputs. It does not set GDK_SCALE.
+PGTK sessions sample a cheap native geometry key while bound; a scale,
+allocation, mapping or native invalidation change queues the normal
+Lisp refresh. GTK still rejects outdated geometry rather than painting
+it at the new scale, and the watcher is cancelled when the session clears.
+Other backends do not start the watcher.
 
 ```sh
 docker build --target lab-kwin -f dev/wayland/Dockerfile -t quiver-wayland:kwin .

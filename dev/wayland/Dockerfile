@@ -59,6 +59,7 @@ USER root
 # Remove that unnecessary file capability for the unprivileged nested lab.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     kwin-wayland breeze-cursor-theme libgl1-mesa-dri libegl-mesa0 libcap2-bin \
+    libkscreen-bin qt6-wayland \
     && setcap -r /usr/bin/kwin_wayland \
     && test -z "$(getcap /usr/bin/kwin_wayland)" \
     && rm -rf /var/lib/apt/lists/*

@@ -140,6 +140,33 @@ if ! wayland_ready; then
 fi
 echo "Native Wayland socket ready: $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ($compositor)"
 
+if [[ "$compositor" == kwin && "$QUIVER_WAYLAND_SCALE" == 1.5 ]]; then
+    # KWin 6.3's workspace output configuration store can overwrite
+    # the nested backend's initial --scale value. Configure the actual
+    # output through KDE's Wayland output-management protocol after it
+    # starts, not with an application-side scale environment override.
+    timeout 20s env -u DISPLAY QT_QPA_PLATFORM=wayland XDG_SESSION_TYPE=wayland \
+        KSCREEN_BACKEND=KWayland KSCREEN_BACKEND_INPROCESS=1 \
+        kscreen-doctor output.X11-0.scale.1.5
+    deadline=$((SECONDS + 15))
+    while ((SECONDS < deadline)); do
+        if wayland_ready &&
+           grep -Eq 'logical_width: 1440, logical_height: 1000' /tmp/quiver-wayland-info.log &&
+           grep -Eq 'x: 0, y: 0, scale: 2,' /tmp/quiver-wayland-info.log; then
+            break
+        fi
+        sleep .1
+    done
+    if ! wayland_ready ||
+       ! grep -Eq 'logical_width: 1440, logical_height: 1000' /tmp/quiver-wayland-info.log ||
+       ! grep -Eq 'x: 0, y: 0, scale: 2,' /tmp/quiver-wayland-info.log; then
+        echo 'KWin did not configure the expected real 150% output' >&2
+        cat /tmp/quiver-wayland-info.log
+        exit 1
+    fi
+    echo 'Verified KWin logical 1440x1000, physical 2160x1500, wl_output scale 2'
+fi
+
 # The pixel verifier assumes that the compositor's outer capture window
 # fills the Xvfb output. Require a unique, viewable, borderless root
 # child with the exact expected geometry before starting Emacs. There
