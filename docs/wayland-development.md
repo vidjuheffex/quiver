@@ -93,3 +93,14 @@ socket was usable, even with Openbox. Weston 14.0.2's X11 backend waits for
 both MapNotify and ConfigureNotify in its fullscreen branch; the ordinary
 screen-sized window bypasses that blocking path. See [the versioned source](https://github.com/microsoft/weston-mirror/blob/14.0.2/libweston/backend-x11/x11.c).
 The revised startup still requires actual graphical CI validation.
+
+Compose now runs the startup script directly from the read-only checkout.
+For startup-only changes, reuse the built image:
+
+```sh
+docker compose -f dev/wayland/compose.yaml up --no-build --force-recreate -d
+docker compose -f dev/wayland/compose.yaml logs -f wayland
+```
+
+The CI browser startup check also exercises the published HTTP port and the
+internal VNC handshake separately from the Emacs rendering test.

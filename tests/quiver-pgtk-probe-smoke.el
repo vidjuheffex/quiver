@@ -39,7 +39,7 @@
       (let* ((info (quiver-pgtk-probe-inspect))
              (window (selected-window))
              (edges (window-inside-pixel-edges window))
-             (range (quiver--make-range quiver-pgtk-test-target (current-buffer))))
+             (range (quiver--make-range quiver-pgtk-test-target quiver-pgtk-test-buffer)))
         (unwind-protect
             (let ((rect (quiver--range-rect range window
                          (- (nth 2 edges) (nth 0 edges))
@@ -117,6 +117,8 @@
          (redisplay t)
          (run-at-time 1 nil #'quiver-pgtk-test-step 'baseline))
         ('baseline
+         (unless (eq (window-buffer (selected-window)) quiver-pgtk-test-buffer)
+           (error "Fixture window is not displaying the test buffer"))
          (quiver-pgtk-test-geometry)
          (quiver-pgtk-test-shot "before")
          (quiver-pgtk-test-click-target)
