@@ -15,6 +15,9 @@
 (defvar quiver-multi-document-specs nil)
 (defvar quiver-multi-document-sessions nil)
 (defvar quiver-multi-document-left-id nil)
+(defvar quiver-multi-focus-client nil)
+(defvar quiver-multi-focus-window nil)
+(defvar quiver-multi-pre-focus-ids nil)
 
 (cl-defstruct quiver-multi-entry
   window buffer source target session original)
@@ -100,6 +103,7 @@
 (defun quiver-multi-state-summary ()
   "Record actual input and semantic state without modifying it."
   (list :focus (frame-focus-state quiver-multi-frame)
+        :wm-active (quiver--x11-active-client-p quiver-multi-frame)
         :selected-frame (eq (selected-frame) quiver-multi-frame)
         :minibuffer (and (active-minibuffer-window) t)
         :scope quiver-window-scope
@@ -247,6 +251,18 @@
    sessions quiver-multi-document-specs)
   (unless (eq (selected-window) (car (cadr quiver-multi-document-specs)))
     (error "Acquiring another drawing selected its window")))
+
+(defun quiver-multi-native-id (session)
+  "Return SESSION's actual X window identity."
+  (plist-get (funcall (quiver--renderer-inspect
+                        (quiver--session-renderer session))) :window))
+
+(defun quiver-multi-stop-focus-client ()
+  "Clean up only the external client started by this test."
+  (when (and quiver-multi-focus-client
+             (process-live-p quiver-multi-focus-client))
+    (delete-process quiver-multi-focus-client))
+  (setq quiver-multi-focus-client nil))
 
 (defun quiver-multi-step (stage)
   (condition-case err
@@ -463,17 +479,70 @@
                           (eq (cadr sessions) (cadr quiver-multi-document-sessions)))
                (error "Scope transition replaced the selected session"))
              (setq quiver-multi-document-sessions sessions
+                   quiver-multi-pre-focus-ids (mapcar #'quiver-multi-native-id sessions)
+                   quiver-multi-focus-client
+                   (make-process :name "quiver-focus-client" :buffer nil
+                                 :command '("xmessage" "-title" "Quiver focus probe"
+                                            "-geometry" "200x80+1100+30"
+                                            "External focus target")
+                                 :noquery t)
+                   quiver-multi-deadline (+ (float-time) 10))
+             (run-at-time .2 nil #'quiver-multi-step 'focus-away))
+            ((< (float-time) quiver-multi-deadline)
+             (run-at-time .1 nil #'quiver-multi-step 'same-visible))
+            (t (error "Visible scope did not restore a cached binding")))))
+        ('focus-away
+         (let ((id (ignore-errors
+                     (quiver-multi-run "xdotool" "search" "--name"
+                                       "^Quiver focus probe$"))))
+           (cond
+            ((and id (not (string-empty-p id)))
+             (setq quiver-multi-focus-window (car (split-string id "\n" t)))
+             (quiver-multi-run "xdotool" "windowactivate" "--sync"
+                               quiver-multi-focus-window)
+             (run-at-time .25 nil #'quiver-multi-step 'focus-cleared))
+            ((< (float-time) quiver-multi-deadline)
+             (run-at-time .1 nil #'quiver-multi-step 'focus-away))
+            (t (error "External focus client did not map")))))
+        ('focus-cleared
+         ;; An actual switch to another X client must still retire every
+         ;; automatic surface, not merely hide it or keep the focus timer.
+         (cond
+          ((and (not (frame-focus-state quiver-multi-frame))
+                (not (quiver--x11-active-client-p quiver-multi-frame))
+                (null quiver--controllers)
+                (null quiver--sessions)
+                (not quiver--focus-recheck-timer)
+                (cl-every (lambda (id) (not (quiver-multi-window-exists-p id)))
+                          quiver-multi-pre-focus-ids))
+           (quiver-multi-log "Genuine X11 application focus loss retired both semantic drawings")
+           (quiver-multi-run "xdotool" "windowactivate" "--sync"
+                             (format "%s" (frame-parameter quiver-multi-frame 'outer-window-id)))
+           (quiver-multi-stop-focus-client)
+           (setq quiver-multi-deadline (+ (float-time) 10))
+           (run-at-time .25 nil #'quiver-multi-step 'focus-restored))
+          ((< (float-time) quiver-multi-deadline)
+           (run-at-time .1 nil #'quiver-multi-step 'focus-cleared))
+          (t (error "Real focus loss did not retire both drawings: %S"
+                    (quiver-multi-state-summary)))))
+        ('focus-restored
+         (let ((sessions (quiver-multi-document-ready)))
+           (cond
+            ((cl-every #'identity sessions)
+             (quiver-multi-document-assert sessions)
+             (when (cl-some #'quiver--session-owned-p quiver-multi-document-sessions)
+               (error "Retired drawing regained ownership on focus return"))
+             (quiver-multi-log "X11 focus return restored both cached bindings without new queries")
+             (setq quiver-multi-document-sessions sessions
                    quiver-multi-document-left-id
-                   (plist-get (funcall (quiver--renderer-inspect
-                                        (quiver--session-renderer (car sessions))))
-                              :window))
+                   (quiver-multi-native-id (car sessions)))
              (delete-window (quiver--session-window (car sessions)))
              (redisplay t)
              (setq quiver-multi-deadline (+ (float-time) 10))
              (run-at-time .5 nil #'quiver-multi-step 'same-deleted))
             ((< (float-time) quiver-multi-deadline)
-             (run-at-time .1 nil #'quiver-multi-step 'same-visible))
-            (t (error "Visible scope did not restore a cached binding")))))
+             (run-at-time .1 nil #'quiver-multi-step 'focus-restored))
+            (t (error "Focus return did not restore cached drawings")))))
         ('same-deleted
          (let ((a (car quiver-multi-document-sessions))
                (b (cadr quiver-multi-document-sessions)))
@@ -501,6 +570,7 @@
        (when (quiver-multi-entry-session entry)
          (quiver-multi-log "Native diagnostics: %S"
                            (ignore-errors (quiver-multi-native entry)))))
+     (ignore-errors (quiver-multi-stop-focus-client))
      (ignore-errors (quiver-clear))
      (kill-emacs 1))))
 
