@@ -33,6 +33,7 @@
   ;; In the Weston kiosk lab the sole fullscreen toplevel is at output
   ;; origin (0,0). Assert that geometry instead of assuming screen-global
   ;; Wayland coordinates exist in the production module.
+  (quiver-pgtk-probe-load quiver-pgtk-test-frame quiver--directory)
   (quiver-pgtk-probe-bind-frame quiver-pgtk-test-frame)
   (unwind-protect
       (let* ((info (quiver-pgtk-probe-inspect))
