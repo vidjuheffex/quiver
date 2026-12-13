@@ -151,5 +151,9 @@ ignores late replies. No developer-only DPI setter, Python dependency,
 or automatic compiler invocation is part of the installed renderer.
 
 Run M-x quiver-build-native on Windows with Visual C++ x64 build tools.
-The CI lab invokes the same explicit build script. Installed-path
-integration requires fresh CI.
+The CI lab invokes the same explicit build script. At each tested scale
+it exercises normal semantic activation, real desktop pixels against
+the direct probe, physical input, worker reuse across changed styles,
+deliberate worker termination, fallback highlights, recovery without
+another provider query, and mode cleanup. Installed-path integration
+requires fresh CI.
