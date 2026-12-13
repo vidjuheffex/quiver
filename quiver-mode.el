@@ -730,7 +730,7 @@ When CACHED is non-nil, reuse a previously accepted semantic result."
           (quiver--start-controller query))))))
 
 (defun quiver--schedule-observe (&rest _)
-  "Observe window changes outside redisplay hooks."
+  "Observe window and scroll changes outside redisplay hooks."
   (when (and quiver--managed-buffers (not (timerp quiver--observe-timer)))
     (setq quiver--observe-timer
           (run-at-time 0 nil #'quiver--run-observe))))
@@ -784,6 +784,7 @@ When CACHED is non-nil, reuse a previously accepted semantic result."
     (quiver--hover-stop)
     (remove-hook 'after-save-hook #'quiver--file-saved)
     (remove-hook 'window-state-change-functions #'quiver--schedule-observe)
+    (remove-hook 'window-scroll-functions #'quiver--schedule-observe)
     (remove-hook 'delete-frame-functions #'quiver--semantic-frame-deleted)
     (remove-hook 'minibuffer-setup-hook #'quiver--schedule-observe)
     (remove-hook 'minibuffer-exit-hook #'quiver--schedule-observe)
@@ -807,6 +808,10 @@ When CACHED is non-nil, reuse a previously accepted semantic result."
         (add-hook 'post-command-hook #'quiver--post-command)
         (add-hook 'after-save-hook #'quiver--file-saved)
         (add-hook 'window-state-change-functions #'quiver--schedule-observe)
+        ;; Scroll hooks report point/start changes that do not necessarily
+        ;; produce a window-state-change notification or an editor command.
+        ;; Reconcile later, outside the redisplay callback.
+        (add-hook 'window-scroll-functions #'quiver--schedule-observe)
         (add-hook 'delete-frame-functions #'quiver--semantic-frame-deleted)
         (add-hook 'minibuffer-setup-hook #'quiver--schedule-observe)
         (add-hook 'minibuffer-exit-hook #'quiver--schedule-observe)

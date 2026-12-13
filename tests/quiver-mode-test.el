@@ -1069,6 +1069,42 @@
       :name 'test :bind #'ignore :hide #'ignore :clear #'ignore
       :update (lambda (&rest _) t)))))
 
+(ert-deftest quiver-visible-scope-scroll-notification-reconciles-binding ()
+  (quiver-test--with-buffer
+   (let* ((first (selected-window))
+          (second (split-window-below))
+          (quiver-window-scope 'visible))
+     (set-window-buffer second (current-buffer))
+     (set-window-point second 14)
+     (setq quiver-provider-function #'quiver-test--cache-provider)
+     (quiver-mode 1)
+     (quiver-test--request-now first)
+     (quiver-test--request-now second)
+     (let ((a (quiver--controller-for-window first))
+           (b (quiver--controller-for-window second)))
+       (should (memq #'quiver--schedule-observe window-scroll-functions))
+       ;; Model a programmatic scroll without post-command-hook or an
+       ;; accompanying window-state-change notification.
+       (when (timerp quiver--observe-timer)
+         (cancel-timer quiver--observe-timer))
+       (setq quiver--observe-timer nil)
+       (set-window-point second 10)
+       (run-hook-with-args 'window-scroll-functions second 1)
+       (should (timerp quiver--observe-timer))
+       (let ((queued quiver--observe-timer))
+         (run-hook-with-args 'window-scroll-functions second 1)
+         (should (eq queued quiver--observe-timer))
+         (cancel-timer queued))
+       (quiver--run-observe)
+       (should (eq a (quiver--controller-for-window first)))
+       (should-not (quiver--controller-owned-p b))
+       (quiver-test--request-now second)
+       (should-not (quiver--controller-result
+                    (quiver--controller-for-window second)))
+       (should (= 3 quiver--requests))
+       (quiver-mode -1)
+       (should-not (memq #'quiver--schedule-observe window-scroll-functions))))))
+
 (ert-deftest quiver-visible-scope-native-recovery-isolates-unselected-split ()
   (quiver-test--with-buffer
    (let* ((first (selected-window))

@@ -769,7 +769,11 @@
              (quiver-pgtk-test-next 'multi-scroll-restored))
             ((< (float-time) quiver-pgtk-test-split-deadline)
              (quiver-pgtk-test-next 'multi-scrolled))
-            (t (error "Scrolling did not retire just one semantic binding: %S" info)))))
+            (t (error "Scrolling did not retire just one semantic binding: point=%S query=%S requests=%S observer=%S native=%S"
+                      (window-point window)
+                      (and state (quiver--controller-query state))
+                      (with-current-buffer (window-buffer window) quiver--requests)
+                      quiver--observe-timer info)))))
         ('multi-scroll-restored
          (quiver-visible-test-assert quiver-pgtk-test-split-session-a 1)
          (let ((new (quiver-visible-test-ready (cadr quiver-pgtk-test-splits))))
