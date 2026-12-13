@@ -203,7 +203,7 @@ and follow the prompts using F8 to inspect independent semantic splits.
 - `quiver-highlight-references`: whether to highlight endpoints alongside arrows; fallback always highlights.
 - `quiver-line-width`, `quiver-opacity`, `quiver-max-arrows`: appearance and visible arrow limit.
 - `quiver-x11-rendering`: `binary` (default) or `alpha` (composited with fallback).
-- `quiver-routing`: `adaptive` (default) or `classic` (the previous algorithm).
+- `quiver-routing`: `adaptive` (default), `obstacle-aware` (bounded text and crossing avoidance), or `classic` (the original algorithm).
 - `quiver-arrow-gap`: adaptive endpoint clearance, default 3 logical pixels.
 - `quiver-lane-spacing`: preferred adaptive lane separation, default 8 logical pixels.
 - Faces: `quiver-definition`, `quiver-reference`, `quiver-stroke`.
@@ -319,15 +319,38 @@ above, below, to the left and to the right of a binding. Source anchors
 fan out along the relevant edge, short arcs use smaller bends, and lanes
 compress near window edges. If neither appropriate side has enough
 clearance, the connection is omitted rather than crossing its endpoint.
-Endpoint geometry remains single-row and the router is not a general
-text obstacle-avoidance solver.
+Endpoint geometry remains single-row.
+
+For text-aware and crossing-aware routes, opt in:
+
+```elisp
+(setq quiver-routing 'obstacle-aware)
+```
+
+The obstacle-aware router starts with the same adaptive arrow selection
+and considers up to 21 alternative single-cubic routes for each of the
+16 nearest admitted references in a route set. It uses actual displayed
+glyph rectangles, the strips between window and text edges, other
+endpoint rectangles and already chosen paths. It prioritizes endpoint
+clearance, fewer text intersections and crossings, reduced stroke
+overlap and short paths. A candidate replaces its baseline only when its
+sampled score improves; ties retain the baseline. Other references keep
+their adaptive lanes, and local routes keep priority over spanning ones.
+
+The sampler is capped at 512 position probes over at most 16 ordinary
+windows per route set, with a bounded spatial index and 16 sampled
+segments per cubic. Dense text is subsampled; unusual display objects,
+unsampled glyphs, the exact arrowhead raster and other sessions' routes
+are not fully modeled. Crossing a split boundary may be necessary. This
+is a best-effort router, not a guaranteed obstacle-free path finder.
+The original adaptive and classic modes are unchanged.
 
 The native renderer scales the open arrowhead with stroke width and limits
 it to the available terminal segment and endpoint separation. Its calling
 convention is unchanged; rebuild the native module for the improved heads.
 
 Try `make routing-demo` from a source checkout for a dense binding
-fixture without a language server. Compare `adaptive` and `classic` by
+fixture without a language server. Compare `adaptive`, `obstacle-aware` and `classic` by
 setting `quiver-routing` and running `M-x quiver-refresh`. Resize the
 window or change the arrow limit to exercise compact lanes.
 
@@ -349,8 +372,12 @@ partial requests and nil results are not cached.
 Use `M-x quiver-refresh` to discard the cache and reapply settings.
 `M-x quiver-performance-diagnostics` reports per-buffer cache hits, misses,
 provider requests and last accepted request latency in milliseconds, plus
-process-wide native update and no-op counts. Native rendering still
-computes geometry, but avoids rebuilding paths or touching layers when
+process-wide native update and no-op counts, candidate evaluations,
+route-cache hits and glyph probes. Obstacle-aware routing measures
+displayed glyphs before looking up its two-entry per-session route cache
+(local/expanded inputs); identical measured geometry and style reuse the
+chosen curves without rescoring. Native rendering still computes geometry,
+but avoids rebuilding paths or touching layers when
 curves, style, attachment and backing scale are unchanged. Rebuild the
 native module and restart Emacs to get the native optimization. `M-x quiver-mode-diagnostics`, `M-x quiver-renderer-diagnostics`, `M-x quiver-eglot-diagnostics`, and `M-x eglot-events-buffer` help diagnose rendering, normalization and server traffic.
 
@@ -441,7 +468,7 @@ a desktop maintainer check. The ERT suite includes real Lisp scope tests
 See GitHub Actions for the current automated test and build results.
 
 - Automatic annotations are limited to the selected frame, with selected-window scope by default and opt-in visible-window scope. Opt-in frame connection scope can span compatible open documents; no cross-frame arrows. Automatic annotations clear on known graphical focus loss or minibuffer activation. Manual drawings stay pinned to their target window until cleared or that window stops displaying its buffer.
-- Visible, single-row endpoints and adaptive Bézier routing; unrelated glyphs are not obstacles.
+- Visible, single-row endpoints and adaptive Bézier routing. Opt-in obstacle-aware routing samples displayed text and other routes within a bounded budget; avoidance is not guaranteed.
 - On macOS, each drawing owns its own clipped CoreAnimation layer tree and weak view reference. Initial binding uses temporary frame-title matching. X11 binds by the inner window ID.
 - Eglot's existing highlighting is unchanged, so it can issue redundant document-highlight requests. Emacs 30's Eglot piggybacks highlighting on hover, while 31 has a separate ElDoc function. Neither inspected version offers a shared snapshot-identified result; Quiver deliberately avoids intercepting those private request paths.
 - Stale replies are discarded. Eglot cancellation is logical only; lsp-mode requests additionally use cancellation tokens.

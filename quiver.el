@@ -455,14 +455,19 @@ to the same boundary."
 (defun quiver--route-index-near (index rect)
   "Return unique entries in INDEX's cells intersected by RECT."
   (let ((buckets (quiver--route-index-buckets index))
-        (seen (make-hash-table :test #'eq))
-        values)
-    (dolist (key (quiver--route-index-keys index rect))
-      (dolist (value (gethash key buckets))
-        (unless (gethash value seen)
-          (puthash value t seen)
-          (push value values))))
-    values))
+        (keys (quiver--route-index-keys index rect)))
+    ;; Most sampled segments stay within one cell. Avoid allocating a
+    ;; deduplication table on that common path.
+    (if (null (cdr keys))
+        (gethash (car keys) buckets)
+      (let ((seen (make-hash-table :test #'eq))
+            values)
+        (dolist (key keys)
+          (dolist (value (gethash key buckets))
+            (unless (gethash value seen)
+              (puthash value t seen)
+              (push value values))))
+        values))))
 
 (defun quiver--route-point (curve fraction)
   "Evaluate the cubic CURVE at FRACTION."
@@ -544,7 +549,7 @@ measured separately."
          (length (+ (* dx dx) (* dy dy)))
          (fraction (if (zerop length) 0.0
                      (quiver--clamp (/ (+ (* (- x ax) dx) (* (- y ay) dy))
-                                       length) 0.0 1.0)))
+                                       (float length)) 0.0 1.0)))
          (ex (- x (+ ax (* fraction dx))))
          (ey (- y (+ ay (* fraction dy)))))
     (+ (* ex ex) (* ey ey))))
@@ -863,7 +868,8 @@ Non-graphical or unavailable display geometry provides no text obstacles."
                                  (not (window-minibuffer-p window))
                                  (quiver--rect-overlap-p (window-pixel-edges window) edges))
                        collect window into result
-                       when (>= (length result) quiver--routing-window-budget) return result
+                       when (>= (length result) quiver--routing-window-budget)
+                       return result
                        finally return result))
              (quota (if windows (floor quiver--routing-glyph-budget (length windows)) 0))
              (rects (cl-loop for window in windows append
