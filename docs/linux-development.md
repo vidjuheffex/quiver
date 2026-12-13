@@ -151,3 +151,12 @@ independent process closes its X connection on EOF or exit and never calls
 Emacs APIs. Geometry changes can retire the helper for the current binding;
 new bindings can start it again. CI runs a real Emacs GUI integration test.
 The production package and build script remain unchanged in this draft.
+
+The first native integration exposed an XRender/Picom incremental-damage
+artifact after a real Emacs frame restacks under another window. The helper
+now reports the intersection of its previous/new surface bounds with mapped
+root siblings to XDamage on actual map, move, restack and removal transitions.
+It does not change pixels in other windows. The real Emacs lifecycle test
+checks every pixel of the overlapping window, not just its center. The
+standalone reproduction confirms the bounded notification repairs the black
+rectangle; the full native CI regression remains the acceptance gate.

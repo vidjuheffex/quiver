@@ -76,15 +76,35 @@ try:
     cover.map()
     dpy.sync()
     time.sleep(.35)
-    assert shot("covered").getpixel((x+width//2,y+height//2)) == (138,32,32)
+    expected_cover = (138, 32, 32)
+    cover_bounds = (x, y, x+width, y+height)
+
+    def assert_covered(name):
+        image = shot(name).crop(cover_bounds)
+        assert image.getextrema() == tuple((c, c) for c in expected_cover), (
+            f"{name}: covering window was corrupted or arrows leaked over it: "
+            f"{image.getextrema()}")
+
+    assert_covered("covered")
     top.configure(stack_mode=X.Above)
     dpy.sync()
     wait_for(adjacent, "Helper did not restack after real Emacs raise")
     top.configure(sibling=cover, stack_mode=X.Below)
     dpy.sync()
-    wait_for(adjacent, "Helper did not restack below cover")
+    def below_cover():
+        stack = [w.id for w in root.query_tree().children]
+        return adjacent() and stack.index(surface_id) < stack.index(cover.id)
+
+    wait_for(below_cover, "Helper did not restack below cover")
     time.sleep(.35)
-    assert shot("restacked").getpixel((x+width//2,y+height//2)) == (138,32,32)
+    assert_covered("restacked")
+    # Force an actual root-sibling order change without depending on the
+    # WM honoring requests to raise its own decoration above an OR window.
+    cover.configure(sibling=top, stack_mode=X.Above)
+    dpy.sync()
+    wait_for(below_cover, "Helper did not restore adjacency below cover")
+    time.sleep(.35)
+    assert_covered("restacked-cover")
 finally:
     if cover is not None:
         cover.destroy()

@@ -40,8 +40,8 @@ x11-native-smoke: all
 x11-alpha-helper: quiver-x11-alpha-helper
 
 quiver-x11-alpha-helper: dev/x11/alpha-helper.c
-	pkg-config --exists cairo x11 xext xrender xfixes
-	$(CC) -std=c11 -O2 -Wall -Wextra $(shell pkg-config --cflags cairo x11 xext xrender xfixes) $< -o $@ $(shell pkg-config --libs cairo x11 xext xrender xfixes) -lm
+	pkg-config --exists cairo x11 xext xrender xfixes xdamage
+	$(CC) -std=c11 -O2 -Wall -Wextra $(shell pkg-config --cflags cairo x11 xext xrender xfixes xdamage) $< -o $@ $(shell pkg-config --libs cairo x11 xext xrender xfixes xdamage) -lm
 
 x11-alpha-smoke: all x11-alpha-helper
 	"$(EMACS)" -Q -L . -l dev/x11/alpha-renderer.el -l tests/quiver-x11-alpha-smoke.el

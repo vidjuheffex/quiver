@@ -13,6 +13,7 @@
 #include <X11/extensions/shape.h>
 #include <X11/extensions/Xrender.h>
 #include <X11/extensions/Xfixes.h>
+#include <X11/extensions/Xdamage.h>
 #include <cairo.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -61,6 +62,7 @@ typedef struct {
     Snapshot snapshot;
     Draw draw;
     int xerror;
+    bool surface_mapped;
 } State;
 
 static State state;
@@ -80,12 +82,89 @@ static bool sync_ok(void)
     return ok;
 }
 
+typedef struct { int x, y, width, height; } Box;
+
+static Box surface_box(const Snapshot *s)
+{
+    return (Box){s->chain[0].x + state.draw.x,
+                 s->chain[0].y + state.draw.y,
+                 state.draw.width, state.draw.height};
+}
+
+static bool intersect(Box a, Box b, XRectangle *out)
+{
+    int x = a.x > b.x ? a.x : b.x;
+    int y = a.y > b.y ? a.y : b.y;
+    int r = a.x+a.width < b.x+b.width ? a.x+a.width : b.x+b.width;
+    int bottom = a.y+a.height < b.y+b.height ? a.y+a.height : b.y+b.height;
+    if (r <= x || bottom <= y ||
+        x-b.x > SHRT_MAX || y-b.y > SHRT_MAX ||
+        r-x > USHRT_MAX || bottom-y > USHRT_MAX) return false;
+    *out = (XRectangle){(short)(x-b.x), (short)(y-b.y),
+                       (unsigned short)(r-x), (unsigned short)(bottom-y)};
+    return true;
+}
+
+/* The XRender damage path in Picom/Xvfb can leave an opaque black
+ * rectangle on a covering window after an ARGB sibling restacks.
+ * A notification on the overlay alone does not repair this.  Notify
+ * mapped root children that intersect its OLD or NEW bounds, in
+ * bottom-to-top order.  Only Damage regions are changed: no foreign
+ * drawable is cleared, read back, written, or resized.  Do this on
+ * actual surface transitions, never on steady-state timer ticks.
+ *
+ * Collect the intersections before issuing the damage requests so
+ * the compositor receives the overlapping regions together. */
+static void damage_transition(Box before, Box after)
+{
+    if (!state.cm_owner ||
+        XGetSelectionOwner(state.dpy, state.cm_atom) != state.cm_owner)
+        return;
+    Window root, parent, *children = NULL;
+    unsigned int n = 0;
+    if (!XQueryTree(state.dpy, state.root, &root, &parent, &children, &n))
+        return;
+    typedef struct { Window id; XRectangle rs[2]; int count; } Notice;
+    Notice *notices = n ? calloc(n, sizeof(*notices)) : NULL;
+    unsigned int used = 0;
+    if (n && !notices) { XFree(children); return; }
+    for (unsigned int i = 0; i < n; ++i) {
+        XWindowAttributes attrs;
+        if (!XGetWindowAttributes(state.dpy, children[i], &attrs) ||
+            attrs.class != InputOutput || attrs.map_state != IsViewable)
+            continue;
+        Box b = {attrs.x+attrs.border_width, attrs.y+attrs.border_width,
+                 attrs.width, attrs.height};
+        Notice notice = {.id=children[i]};
+        if (intersect(before, b, &notice.rs[notice.count])) ++notice.count;
+        if (intersect(after, b, &notice.rs[notice.count])) ++notice.count;
+        if (notice.count) notices[used++] = notice;
+    }
+    if (children) XFree(children);
+    for (unsigned int i = 0; i < used; ++i) {
+        Notice *notice = &notices[i];
+        XserverRegion region = XFixesCreateRegion(state.dpy, notice->rs, notice->count);
+        if (region) {
+            XDamageAdd(state.dpy, notice->id, region);
+            XFixesDestroyRegion(state.dpy, region);
+        }
+    }
+    free(notices);
+    /* A sibling can disappear between the queries and notification.
+       Best-effort damage is confined to the helper's X connection. */
+    sync_ok();
+}
+
 static void destroy_surface(void)
 {
     if (!state.surface) return;
+    bool mapped = state.surface_mapped;
+    Box old = surface_box(&state.snapshot);
     XDestroyWindow(state.dpy, state.surface);
     state.surface = None;
+    state.surface_mapped = false;
     sync_ok();
+    if (mapped) damage_transition(old, (Box){0});
 }
 
 /* The inner window is not generally a root child.  Walk the reparenting
@@ -198,14 +277,18 @@ static bool restack(const Snapshot *s, bool force)
     Window owner = s->chain[s->count-1].id;
     int x = s->chain[0].x + state.draw.x;
     int y = s->chain[0].y + state.draw.y;
-    if (force || x != state.snapshot.chain[0].x+state.draw.x ||
-        y != state.snapshot.chain[0].y+state.draw.y || !adjacent(owner)) {
+    bool changed = force || x != state.snapshot.chain[0].x+state.draw.x ||
+        y != state.snapshot.chain[0].y+state.draw.y || !adjacent(owner);
+    Box old = surface_box(&state.snapshot);
+    if (changed) {
         XWindowChanges changes = {.x=x, .y=y, .sibling=owner, .stack_mode=Above};
         XConfigureWindow(state.dpy, state.surface,
                          CWX | CWY | CWSibling | CWStackMode, &changes);
     }
     if (!sync_ok()) return false;
     state.snapshot = *s;
+    if (changed && state.surface_mapped)
+        damage_transition(old, surface_box(s));
     return true;
 }
 
@@ -337,6 +420,7 @@ static bool draw_surface(const Draw *d)
        windows.  The event loop corrects actual WM restacks independently. */
     if (!restack(&s,true)) return false;
     XMapWindow(state.dpy,state.surface);
+    state.surface_mapped = true;
     if (!restack(&s,true)) return false;
     printf("drawn %lu %lu %d %d\n",d->serial,state.surface,s.chain[0].x,s.chain[0].y);
     fflush(stdout);
@@ -421,7 +505,10 @@ int main(int argc, char **argv)
         major<1 || (major==1 && minor<1) ||
         !XFixesQueryExtension(state.dpy,&event,&error) ||
         !XFixesQueryVersion(state.dpy,&major,&minor) || major<2 ||
-        !XRenderQueryExtension(state.dpy,&event,&error))
+        !XRenderQueryExtension(state.dpy,&event,&error) ||
+        !XDamageQueryExtension(state.dpy,&event,&error) ||
+        !XDamageQueryVersion(state.dpy,&major,&minor) ||
+        major < 1 || (major == 1 && minor < 1))
         goto done;
     char atom[64];
     snprintf(atom,sizeof(atom),"_NET_WM_CM_S%d",state.screen);
