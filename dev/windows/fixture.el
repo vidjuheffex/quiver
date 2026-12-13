@@ -117,7 +117,10 @@
   (when (and (featurep 'quiver-mode) (buffer-live-p quiver-win32-buffer))
     (with-current-buffer quiver-win32-buffer
       (let* ((state (quiver--controller-for-window))
-             (info (and (featurep 'quiver-win32) (quiver-win32--inspect)))
+             (session (quiver--session-for-window))
+             (info (and session
+                        (funcall (quiver--renderer-inspect
+                                  (quiver--session-renderer session)))))
              (status
               (json-serialize
                (list :active (if state t :false)
