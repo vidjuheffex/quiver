@@ -94,8 +94,14 @@ void hide(Surface& s) {
 }
 
 bool sync_window(Surface& s) {
-    if (!parent_alive(s)) return false;
-    if (GetDpiForWindow(s.owner) != 96) return false;
+    if (!parent_alive(s)) {
+        fprintf(stderr, "retired: frame or owner process lost\n");
+        return false;
+    }
+    if (GetDpiForWindow(s.owner) != 96) {
+        fprintf(stderr, "retired: DPI changed\n");
+        return false;
+    }
     RECT client{};
     if (!GetClientRect(s.owner, &client)) return false;
     // This first probe tracks movement but retires rather than drawing
@@ -105,7 +111,10 @@ bool sync_window(Surface& s) {
         return true;
     }
     if (client.right != s.original_client.right ||
-        client.bottom != s.original_client.bottom) return false;
+        client.bottom != s.original_client.bottom) {
+        fprintf(stderr, "retired: client size changed\n");
+        return false;
+    }
     if (GetForegroundWindow() != s.owner) {
         hide(s);
         return true;
@@ -186,7 +195,50 @@ void draw(Surface& s, const std::array<double, 8>& a,
     GdiFlush();
 }
 
+LRESULT CALLBACK occluder_proc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
+    if (message == WM_DESTROY) { PostQuitMessage(0); return 0; }
+    return DefWindowProcW(window, message, wp, lp);
+}
+
+int run_occluder(int argc, wchar_t** argv) {
+    if (argc != 6) throw std::runtime_error("Expected --occluder X Y W H");
+    check(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != FALSE,
+          "Occluder DPI context");
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = occluder_proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"QuiverWin32Occluder";
+    wc.hbrBackground = CreateSolidBrush(RGB(93, 37, 113));
+    check(wc.hbrBackground != nullptr, "CreateSolidBrush");
+    check(RegisterClassW(&wc) != 0, "Register occluder");
+    HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName,
+                                L"Quiver independent test window", WS_POPUP,
+                                std::stoi(argv[2]), std::stoi(argv[3]),
+                                std::stoi(argv[4]), std::stoi(argv[5]),
+                                nullptr, nullptr, wc.hInstance, nullptr);
+    check(hwnd != nullptr, "Create occluder");
+    check(SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0,
+                       SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE) != FALSE,
+          "Show occluder");
+    UpdateWindow(hwnd);
+    printf("occluder %llu\n",
+           static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(hwnd)));
+    fflush(stdout);
+    MSG message{};
+    int result;
+    while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    DeleteObject(wc.hbrBackground);
+    check(result >= 0, "Occluder GetMessage");
+    return 0;
+}
+
 int run(int argc, wchar_t** argv) {
+    if (argc > 1 && std::wstring(argv[1]) == L"--occluder")
+        return run_occluder(argc, argv);
     // HWND PID X Y W H (8 cubic values) (5 style values) output.raw
     if (argc != 21) throw std::runtime_error("Expected HWND PID clip cubic style raw-output");
     check(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != FALSE,

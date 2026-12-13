@@ -44,6 +44,16 @@ user.PostMessageW.argtypes = [HWND, W.UINT, W.WPARAM, W.LPARAM]
 user.PostMessageW.restype = W.BOOL
 user.GetWindowLongW.argtypes = [HWND, C.c_int]
 user.GetWindowLongW.restype = W.LONG
+user.GetWindowRect.argtypes = [HWND, C.POINTER(W.RECT)]
+user.GetWindowRect.restype = W.BOOL
+user.SetWindowPos.argtypes = [HWND, HWND, C.c_int, C.c_int, C.c_int, C.c_int, W.UINT]
+user.SetWindowPos.restype = W.BOOL
+user.ShowWindowAsync.argtypes = [HWND, C.c_int]
+user.ShowWindowAsync.restype = W.BOOL
+user.IsIconic.argtypes = [HWND]
+user.IsIconic.restype = W.BOOL
+user.RedrawWindow.argtypes = [HWND, C.c_void_p, C.c_void_p, W.UINT]
+user.RedrawWindow.restype = W.BOOL
 
 
 def wait_for(predicate, message, seconds=12):
@@ -136,6 +146,254 @@ def compare(out, before, painted, raw):
     return ink_point
 
 
+def window_rect(hwnd):
+    rect = W.RECT()
+    assert user.GetWindowRect(hwnd, C.byref(rect)), "GetWindowRect failed"
+    return rect.left, rect.top, rect.right, rect.bottom
+
+
+def clip_rect(geom):
+    x, y, w, h = geom["clip"]
+    sx, sy = screen_point(geom["hwnd"], x, y)
+    return sx, sy, sx+w, sy+h
+
+
+def mouse_click(x, y):
+    assert user.SetCursorPos(x, y)
+    time.sleep(.15)
+    user.mouse_event(0x0002, 0, 0, 0, 0)
+    time.sleep(.08)
+    user.mouse_event(0x0004, 0, 0, 0, 0)
+
+
+def activate(geom):
+    hwnd = geom["hwnd"]
+    user.SetForegroundWindow(hwnd)
+    if user.GetForegroundWindow() != hwnd:
+        mouse_click(*screen_point(hwnd, *geom["source_click"]))
+    wait_for(lambda: user.GetForegroundWindow() == hwnd, "Could not restore Emacs focus")
+
+
+def matching_overlay(worker, overlay, geom):
+    if worker.poll() is not None:
+        raise RuntimeError(f"Overlay worker exited prematurely: {worker.returncode}")
+    return user.IsWindowVisible(overlay) and window_rect(overlay) == clip_rect(geom)
+
+
+def open_worker(helper, geom, out):
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / "helper.log").open("wb") as log:
+        worker = subprocess.Popen(
+            [str(helper), *map(str, [geom["hwnd"], geom["pid"], *geom["clip"],
+                                    *geom["curve"], *geom["style"]]),
+             str(out / "surface.bgra")],
+            stdout=log, stderr=subprocess.STDOUT,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    try:
+        overlay, ox, oy, ow, oh = wait_for(
+            lambda: probe_ready(worker, out), "Lifecycle worker did not become ready"
+        )
+        assert (ox, oy, ox+ow, oy+oh) == clip_rect(geom)
+        assert user.GetWindow(overlay, 4) == geom["hwnd"]
+        return worker, overlay
+    except BaseException:
+        if worker.poll() is None:
+            worker.terminate()
+            worker.wait(timeout=8)
+        raise
+
+
+def wait_retired(worker, overlay):
+    worker.wait(timeout=8)
+    assert worker.returncode == 0, f"Worker retirement returned {worker.returncode}"
+    assert not user.IsWindow(overlay), "Overlay survived owner or geometry loss"
+
+
+def fixture_command(editor, out, command):
+    (out / "ack.txt").unlink(missing_ok=True)
+    pending = out / "command.tmp"
+    pending.write_text(command, encoding="ascii")
+    pending.replace(out / "command.txt")
+
+    def done():
+        if (out / "emacs-error.txt").exists():
+            raise RuntimeError((out / "emacs-error.txt").read_text())
+        if editor.poll() is not None:
+            raise RuntimeError(f"Emacs exited during {command}: {editor.returncode}")
+        return (out / "ack.txt").read_text() == command
+
+    wait_for(done, f"Emacs did not acknowledge {command}")
+    return json.loads((out / "geometry.json").read_text())
+
+
+def open_occluder(helper, bounds, out):
+    x, y, right, bottom = bounds
+    with (out / "occluder.log").open("wb") as log:
+        process = subprocess.Popen(
+            [str(helper), "--occluder", *map(str, (x, y, right-x, bottom-y))],
+            stdout=log, stderr=subprocess.STDOUT,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+
+    def ready():
+        if process.poll() is not None:
+            raise RuntimeError(f"Occluder exited: {(out / 'occluder.log').read_text()}")
+        for line in (out / "occluder.log").read_text().splitlines():
+            if line.startswith("occluder "):
+                return int(line.split()[1])
+
+    try:
+        hwnd = wait_for(ready, "Independent occluding window did not start")
+        assert window_rect(hwnd) == bounds
+        return process, hwnd
+    except BaseException:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=8)
+        raise
+
+
+def lifecycle(editor, helper, geom, out, before):
+    """Track the live owner without any Lisp/native drawing update."""
+    hwnd = geom["hwnd"]
+    worker = occluder_process = None
+    try:
+        lifecycle_out = out / "lifecycle"
+        worker, overlay = open_worker(helper, geom, lifecycle_out)
+        raw = (lifecycle_out / "surface.bgra").read_bytes()
+        old_bounds = clip_rect(geom)
+        old_window = window_rect(hwnd)
+        # Use an actual position change, keeping the complete frame on screen.
+        dx = min(240, user.GetSystemMetrics(0) - old_window[2] - 8)
+        dy = min(90, user.GetSystemMetrics(1) - old_window[3] - 8)
+        assert dx >= 100 and dy >= 40, "Not enough desktop space for movement test"
+        # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+        assert user.SetWindowPos(hwnd, None, old_window[0]+dx, old_window[1]+dy,
+                                 0, 0, 0x0015)
+        wait_for(lambda: clip_rect(geom) ==
+                 tuple(value + (dx if i % 2 == 0 else dy)
+                       for i, value in enumerate(old_bounds)),
+                 "Emacs did not move to requested coordinates")
+        wait_for(lambda: matching_overlay(worker, overlay, geom),
+                 "Overlay did not autonomously follow frame")
+        assert user.GetForegroundWindow() == hwnd
+        park(hwnd)
+        moved_bounds = clip_rect(geom)
+        moved = screenshot(lifecycle_out / "moved.png", moved_bounds)
+        ix, iy = compare(lifecycle_out, before, moved, raw)
+        print(f"Win32 autonomous move: {old_bounds} -> {moved_bounds}", flush=True)
+
+        # Real parent invalidation must not erase or misplace the popup.
+        assert user.RedrawWindow(hwnd, None, None, 0x0001 | 0x0080 | 0x0100)
+        redrawn = screenshot(lifecycle_out / "redrawn.png", moved_bounds)
+        compare(lifecycle_out, before, redrawn, raw)
+        click(hwnd, geom["target_click"])
+        assert_point(out, geom["target"])
+        click(hwnd, geom["source_click"])
+        assert_point(out, geom["source"])
+        park(hwnd)
+
+        # Another process owns this opaque popup. It covers the actual
+        # stroke and takes foreground focus; no simulated focus event.
+        sx, sy, _, _ = moved_bounds
+        occlusion = (sx+ix-20, sy+iy-20, sx+ix+200, sy+iy+150)
+        occluder_process, other = open_occluder(helper, occlusion, lifecycle_out)
+        mouse_click(occlusion[0]+10, occlusion[1]+10)
+        wait_for(lambda: user.GetForegroundWindow() == other,
+                 "Independent window did not gain focus")
+        wait_for(lambda: not user.IsWindowVisible(overlay), "Overlay remained visible over other app")
+        assert worker.poll() is None, "Focus loss incorrectly retired helper"
+        assert user.GetAncestor(user.WindowFromPoint(W.POINT(sx+ix, sy+iy)), 2) == other
+        covered = screenshot(lifecycle_out / "occluded.png", occlusion)
+        # The whole opaque window, including the formerly painted pixel.
+        assert sum(pixel != (93, 37, 113) for pixel in covered.getdata()) <= 80, (
+            "Overlay or other damage appeared on the occluding window"
+        )
+        assert user.PostMessageW(other, 0x0010, 0, 0)
+        occluder_process.wait(timeout=8)
+        assert occluder_process.returncode == 0
+        activate(geom)
+        click(hwnd, geom["source_click"])
+        assert_point(out, geom["source"])
+        park(hwnd)
+        wait_for(lambda: matching_overlay(worker, overlay, geom),
+                 "Overlay did not restore on foreground return")
+        compare(lifecycle_out, before, screenshot(lifecycle_out / "focus-returned.png",
+                                                  moved_bounds), raw)
+        print("Win32 independent occlusion and foreground recovery passed", flush=True)
+
+        # Windows may hide an owned popup automatically on minimize;
+        # the worker must remain alive and restore its original geometry.
+        user.ShowWindowAsync(hwnd, 6)  # SW_MINIMIZE
+        wait_for(lambda: user.IsIconic(hwnd), "Frame did not minimize")
+        wait_for(lambda: not user.IsWindowVisible(overlay), "Minimized owner left overlay visible")
+        assert worker.poll() is None
+        screenshot(lifecycle_out / "minimized.png",
+                   (0, 0, user.GetSystemMetrics(0), user.GetSystemMetrics(1)))
+        user.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
+        wait_for(lambda: not user.IsIconic(hwnd) and user.IsWindowVisible(hwnd),
+                 "Frame did not restore")
+        activate(geom)
+        park(hwnd)
+        wait_for(lambda: matching_overlay(worker, overlay, geom),
+                 "Overlay did not restore after minimize")
+        compare(lifecycle_out, before, screenshot(lifecycle_out / "restored.png",
+                                                  clip_rect(geom)), raw)
+        print("Win32 minimize/restore passed without helper restart", flush=True)
+
+        # Return to the original position to leave room for a larger frame.
+        assert user.SetWindowPos(hwnd, None, old_window[0], old_window[1], 0, 0, 0x0015)
+        wait_for(lambda: matching_overlay(worker, overlay, geom),
+                 "Overlay did not follow second move")
+        assert user.SetWindowPos(hwnd, None, 0, 0,
+                                 old_window[2]-old_window[0]+80,
+                                 old_window[3]-old_window[1]+48,
+                                 0x0016)  # NOMOVE | NOZORDER | NOACTIVATE
+        wait_retired(worker, overlay)
+        assert "retired: client size changed" in (lifecycle_out / "helper.log").read_text()
+        assert editor.poll() is None and user.IsWindow(hwnd)
+        resized = fixture_command(editor, out, "geometry")
+        assert resized["hwnd"] == hwnd and resized["clip"][2:] != geom["clip"][2:]
+        print("Win32 resize retired stale geometry; fresh clip:", resized["clip"], flush=True)
+
+        # Fresh Lisp geometry may attach a new helper to the resized owner.
+        activate(resized)
+        click(hwnd, resized["source_click"])
+        assert_point(out, resized["source"])
+        park(hwnd)
+        rebound_out = out / "rebound"
+        rebound_out.mkdir(exist_ok=True)
+        resized_before = screenshot(rebound_out / "before.png", clip_rect(resized))
+        worker, overlay = open_worker(helper, resized, rebound_out)
+        compare(rebound_out, resized_before,
+                screenshot(rebound_out / "overlay.png", clip_rect(resized)),
+                (rebound_out / "surface.bgra").read_bytes())
+        print("Win32 fresh geometry reattachment passed", flush=True)
+
+        # Replace the actual bound Emacs frame while keeping the same PID.
+        replacement = fixture_command(editor, out, "replace-frame")
+        wait_retired(worker, overlay)
+        assert editor.poll() is None and not user.IsWindow(hwnd)
+        assert replacement["pid"] == geom["pid"] and replacement["hwnd"] != hwnd
+        print("Win32 owning frame destruction passed with Emacs still alive", flush=True)
+
+        # Finally terminate only the dedicated test Emacs. The worker
+        # owns a process handle and must disappear without Lisp cleanup.
+        activate(replacement)
+        worker, overlay = open_worker(helper, replacement, out / "owner-exit")
+        editor.terminate()
+        editor.wait(timeout=8)
+        wait_retired(worker, overlay)
+        assert not user.IsWindow(replacement["hwnd"])
+        print("Win32 owner process exit retired the native window independently", flush=True)
+    finally:
+        for process in (occluder_process, worker):
+            if process is not None and process.poll() is None:
+                process.terminate()
+                process.wait(timeout=8)
+
+
 def main(emacs, helper, out):
     out.mkdir(parents=True, exist_ok=True)
     # A real GUI desktop is required; a session-zero or locked runner
@@ -213,6 +471,7 @@ def main(emacs, helper, out):
                 remaining = sum(a != b for a,b in zip(before.getdata(), after.getdata()))
                 assert remaining <= 80, f"Clear left {remaining} changed pixels"
                 print(f"Real Win32 layered-window probe passed: {remaining} after clear", flush=True)
+            lifecycle(editor, helper, geom, out, before)
         finally:
             if worker is not None and worker.poll() is None:
                 worker.terminate()

@@ -56,9 +56,24 @@ Acceptance for this first probe:
 - Closing the overlay removes its window and leaves the desktop
   pixels unchanged within the existing small screenshot noise budget.
 
-Subsequent work: exercise independent tracking, occlusion, resizing,
-frame/owner destruction, recovery, 125%/150%/mixed-DPI desktops and
-multiple Windows/Emacs versions. Decide on the production transport and
-build/install packaging only after the native compositor and input
-checks pass. The normal Quiver renderer registry remains unchanged;
+The initial 96-DPI probe passed on the Windows 2025 hosted runner:
+707 stroke pixels, 314 antialiased, no blend errors or background
+changes, no residual pixels, and successful physical click-through.
+
+## Lifecycle acceptance
+
+The extended probe keeps the same worker while moving the real Emacs
+frame, forcing parent redraw, activating an independent opaque window,
+and minimizing/restoring the frame. It repeats the strict composited
+pixel and input checks and verifies actual foreground ownership and
+overlay visibility. A resize must retire the old helper; the fixture
+then obtains new shared Lisp geometry and starts a fresh helper. The
+test destroys the actual owning frame while keeping Emacs alive, then
+terminates the dedicated test Emacs process with a replacement frame's
+overlay still active. Both loss cases require independent native
+window and worker cleanup. The lifecycle tests are pending CI.
+
+Subsequent work: 125%/150%/mixed-DPI desktops, recovery, multiple
+Windows/Emacs versions and the production transport/build/install
+integration. The normal Quiver renderer registry remains unchanged;
 Windows still uses highlights.
