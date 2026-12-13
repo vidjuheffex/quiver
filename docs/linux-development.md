@@ -143,8 +143,8 @@ production event-driven renderer. This synthetic probe remains separate from the
 
 The optional C/Cairo helper lives in `native/quiver-x11-alpha.c`, and the
 Lisp adapter in `quiver-x11-alpha.el`. The regular explicit native build
-creates it when the additional X11 libraries are present. The shaped child
-remains the default in installed Emacs.
+creates it when the additional X11 libraries are present. Binary coverage remains the default in installed Emacs; with the helper
+and compositor present it uses a root sibling instead of the shaped child.
 
 ```sh
 QUIVER_X11_ALPHA=1 docker compose -f dev/x11/compose.yaml up --build --force-recreate -d
@@ -153,7 +153,8 @@ QUIVER_X11_ALPHA=1 docker compose -f dev/x11/compose.yaml up --build --force-rec
 This selects the same public `quiver-x11-rendering` customization used by
 ordinary installations. M-x quiver-renderer-diagnostics reports
 `:opacity-mode alpha` or `binary`. Missing compositor, helper exit or an
-unacknowledged command falls back to the child. The independent process
+unacknowledged command falls back to binary; an available compositor
+can use a binary sibling, otherwise the shaped child. The independent process
 closes its X connection on EOF or exit and never calls Emacs APIs.
 Geometry changes can retire the helper for the current binding.
 

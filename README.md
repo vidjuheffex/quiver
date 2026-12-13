@@ -123,9 +123,9 @@ Python or external language server is needed for the helper itself.
 ```
 
 The default is `binary`, which preserves solid stroke coverage. With a compositor and the helper installed, it uses a separate root sibling to avoid parent repaint corruption. Without them it uses a shaped child.
-The alpha renderer requires a running compositor and a suitable ARGB visual.
+Both sibling modes require a running compositor and a suitable ARGB visual.
 If the helper is missing, exits, or does not acknowledge a command, Quiver
-falls back to the shaped child. `M-x quiver-renderer-diagnostics` reports
+falls back to binary coverage, using a sibling if possible or the shaped child otherwise. `M-x quiver-renderer-diagnostics` reports
 the actual opacity mode. The alpha implementation has been tested under
 Xvfb/Openbox/Picom; other window managers and compositors remain to be
 validated. Set the option back to `binary` if your setup misbehaves.
