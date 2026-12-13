@@ -15,6 +15,9 @@ notification on actual map/unmap transitions when Damage 1.1 and XFixes 2
 are available. This addresses a Picom/Xvfb incremental-repaint artifact
 without writing into the parent's drawable or changing compositor settings.
 The native diagnostics report parent depth and repaint count.
+Each binary drawing session now owns an opaque native handle, a separate XCB
+connection and its own child, shape and geometry cache. Rebuild the X11
+module and restart Emacs after updating from the previous singleton ABI.
 
 ## Docker desktop
 
@@ -161,3 +164,16 @@ without writing to foreign windows. CI verifies real Emacs source-over
 pixels, physical mouse input, movement, overlapping-window occlusion and
 cleanup, as well as the fallback. The synthetic Python probes are
 development tests only, not runtime dependencies.
+
+## Independent split rendering
+
+The ARGB adapter creates a separate helper, transport state, acknowledgement
+deadline and binary fallback instance for every drawing session. Helpers
+above one actual WM owner recognize a contiguous group of tagged overlay
+siblings, rather than fighting for the same immediately-adjacent position.
+Unrelated windows still end the group. The GUI lab tests two real splits
+with binary surfaces (with and without Picom), two composited alpha
+surfaces, and two binary fallbacks without a compositor. It checks native
+bounds and stacking stability, physical clicks, per-split pixel accuracy,
+style changes, targeted destruction, and loss of just one alpha worker.
+These checks do not yet change the public selected-window activation policy.
