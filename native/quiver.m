@@ -426,7 +426,8 @@ static emacs_value module_state(emacs_env *env, ptrdiff_t n, emacs_value *args, 
             env->intern(env, ":y"), env->make_float(env, r.origin.y),
             env->intern(env, ":clip-width"), env->make_float(env, r.size.width),
             env->intern(env, ":clip-height"), env->make_float(env, r.size.height),
-            env->intern(env, ":curves"), env->make_integer(env, attached ? s->last_n : 0)
+            env->intern(env, ":curves"), env->make_integer(env, attached ? s->last_n : 0),
+            env->intern(env, ":stroke-width"), env->make_float(env, attached ? shape.lineWidth : 0)
         };
         return env->funcall(env, env->intern(env, "list"), sizeof(info)/sizeof(info[0]), info);
     }

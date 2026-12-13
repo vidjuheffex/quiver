@@ -103,7 +103,8 @@ int main(void)
         /* The native handle must never retain the editor's NSView. */
         QuiverSurface *s = [[QuiverSurface alloc] init];
         @autoreleasepool {
-            NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+            __attribute__((objc_precise_lifetime)) NSView *v =
+                [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
             s->view = v;
             CHECK(s->view != nil);
         }
