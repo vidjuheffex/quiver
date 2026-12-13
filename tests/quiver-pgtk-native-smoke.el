@@ -28,6 +28,23 @@
 (defvar quiver-pgtk-test-recovery-session nil)
 (defvar quiver-pgtk-test-recovery-result nil)
 (defvar quiver-pgtk-test-recovery-deadline nil)
+(defvar quiver-pgtk-test-instance nil)
+(defvar quiver-pgtk-test-direct nil)
+
+(defun quiver-pgtk-test-inspect ()
+  "Inspect the current instance or the last retired test binding."
+  (let* ((session (quiver--current-session))
+         (instance (if session (quiver--session-renderer session)
+                     (or quiver-pgtk-test-direct quiver-pgtk-test-instance))))
+    (when session (setq quiver-pgtk-test-instance instance))
+    (when instance (funcall (quiver--renderer-inspect instance)))))
+
+(defun quiver-pgtk-test-detach ()
+  "Deliberately detach the active test instance, retaining its Lisp session."
+  (let ((instance (or (and (quiver--current-session)
+                           (quiver--session-renderer (quiver--current-session)))
+                      quiver-pgtk-test-direct)))
+    (when instance (funcall (quiver--renderer-clear instance)))))
 
 (defun quiver-pgtk-test-log (fmt &rest args)
   (princ (concat (apply #'format fmt args) "\n") #'external-debugging-output))
@@ -50,9 +67,10 @@
   ;; origin (0,0). Assert that geometry instead of assuming screen-global
   ;; Wayland coordinates exist in the production module.
   (quiver--pgtk-load quiver-pgtk-test-frame quiver--directory)
-  (quiver--pgtk-bind quiver-pgtk-test-frame)
+  (setq quiver-pgtk-test-direct (quiver--pgtk-instantiate quiver-pgtk-test-frame))
+  (funcall (quiver--renderer-bind quiver-pgtk-test-direct) quiver-pgtk-test-frame)
   (unwind-protect
-      (let* ((info (quiver-pgtk-inspect))
+      (let* ((info (quiver-pgtk-test-inspect))
              (window (selected-window))
              (edges (window-inside-pixel-edges window))
              (range (quiver--make-range quiver-pgtk-test-target quiver-pgtk-test-buffer)))
@@ -74,7 +92,8 @@
                                   (+ (plist-get info :origin-y) (cadr edges)
                                      (floor (/ (+ (nth 1 rect) (nth 3 rect)) 2)))))))
           (quiver--free-range range)))
-    (quiver-pgtk-clear)))
+    (funcall (quiver--renderer-clear quiver-pgtk-test-direct))
+    (setq quiver-pgtk-test-direct nil)))
 
 (defun quiver-pgtk-test-move-pointer (x y)
   ;; xdotool mousemove uses XWarpPointer, which the nested Mutter backend
@@ -131,7 +150,7 @@
   (run-at-time 0.75 nil #'quiver-pgtk-test-step stage))
 
 (defun quiver-pgtk-test-assert-drawn (window)
-  (let* ((info (quiver-pgtk-inspect))
+  (let* ((info (quiver-pgtk-test-inspect))
          (geometry (and (quiver--current-session)
                         (quiver--session-last-geometry (quiver--current-session))))
          (edges (window-inside-pixel-edges window))
@@ -141,7 +160,8 @@
                     (- (nth 3 edges) (nth 1 edges)))))
     (unless (and (quiver--current-session)
                  (eq (quiver--session-window (quiver--current-session)) window)
-                 (eq (quiver--session-renderer (quiver--current-session)) quiver--pgtk-renderer)
+                 (eq (quiver--renderer-name
+                      (quiver--session-renderer (quiver--current-session))) 'pgtk)
                  (not (quiver--session-last-error (quiver--current-session)))
                  (plist-get info :bound)
                  (plist-get info :active)
@@ -152,7 +172,7 @@
     geometry))
 
 (defun quiver-pgtk-test-assert-cleared ()
-  (let ((info (quiver-pgtk-inspect)))
+  (let ((info (quiver-pgtk-test-inspect)))
     (when (or (quiver--current-session) (plist-get info :bound) (plist-get info :active))
       (error "Retired window left native state: %S" info))))
 
@@ -240,7 +260,7 @@
          (quiver-pgtk-test-refresh)
          (run-at-time 0.5 nil #'quiver-pgtk-test-step 'inspect))
         ('inspect
-         (let* ((info (quiver-pgtk-inspect))
+         (let* ((info (quiver-pgtk-test-inspect))
                 (geometry (quiver--session-last-geometry (quiver--current-session)))
                 (clip (plist-get geometry :clip))
                 (curves (plist-get geometry :curves)))
@@ -265,7 +285,7 @@
          (redisplay t)
          (run-at-time 0.5 nil #'quiver-pgtk-test-step 'repaint))
         ('repaint
-         (unless (> (plist-get (quiver-pgtk-inspect) :paints)
+         (unless (> (plist-get (quiver-pgtk-test-inspect) :paints)
                     quiver-pgtk-test-paints)
            (error "Overlay not reapplied on GTK redraw"))
          (quiver-pgtk-test-shot "overlay")
@@ -277,7 +297,7 @@
          (quiver-pgtk-test-log "Physical click passed through native Wayland arrow")
          (quiver-pgtk-test-park-pointer)
          (quiver--hide-surface)
-         (unless (not (plist-get (quiver-pgtk-inspect) :active))
+         (unless (not (plist-get (quiver-pgtk-test-inspect) :active))
            (error "Overlay did not hide"))
          (quiver-clear)
          (with-current-buffer quiver-pgtk-test-buffer (goto-char (point-min)))
@@ -285,7 +305,7 @@
          (run-at-time 0.5 nil #'quiver-pgtk-test-step 'finish))
         ('finish
          (quiver-pgtk-test-shot "after")
-         (when (plist-get (quiver-pgtk-inspect) :bound)
+         (when (plist-get (quiver-pgtk-test-inspect) :bound)
            (error "GTK widget not detached"))
          ;; Integer scales retain the exact existing Cairo comparison.
          ;; Fractional output resamples GTK's integer buffer, so use a
@@ -320,7 +340,7 @@
          (set-window-start quiver-pgtk-test-left quiver-pgtk-test-scroll-start)
          (quiver-pgtk-test-next 'scroll-hidden))
         ('scroll-hidden
-         (let ((info (quiver-pgtk-inspect)))
+         (let ((info (quiver-pgtk-test-inspect)))
            (unless (and (not (pos-visible-in-window-p
                               (car quiver-pgtk-test-source) quiver-pgtk-test-left))
                         (quiver--current-session)
@@ -409,7 +429,7 @@
          (make-frame-invisible quiver-pgtk-test-second-frame)
          (quiver-pgtk-test-next 'frame-hidden))
         ('frame-hidden
-         (let ((info (quiver-pgtk-inspect)))
+         (let ((info (quiver-pgtk-test-inspect)))
            (unless (and (quiver--current-session)
                         (not (frame-visible-p quiver-pgtk-test-second-frame))
                         (plist-get info :bound)
@@ -434,15 +454,19 @@
                              (tab-bar-lines . 0))))
          (quiver-pgtk-test-next 'native-bind))
         ('native-bind
-         (quiver--pgtk-bind quiver-pgtk-test-native-frame)
+         (setq quiver-pgtk-test-direct
+               (quiver--pgtk-instantiate quiver-pgtk-test-native-frame))
+         (funcall (quiver--renderer-bind quiver-pgtk-test-direct)
+                  quiver-pgtk-test-native-frame)
          (let ((g quiver-pgtk-test-frame-geometry))
-           (quiver-pgtk-update (plist-get g :clip)
-                                    (vconcat (plist-get g :curves))
-                                    (quiver--style quiver-pgtk-test-native-frame)
-                                    quiver-flip-y))
+           (funcall (quiver--renderer-update quiver-pgtk-test-direct)
+                    (plist-get g :clip)
+                    (vconcat (plist-get g :curves))
+                    (quiver--style quiver-pgtk-test-native-frame)
+                    quiver-flip-y))
          (quiver-pgtk-test-next 'native-bound))
         ('native-bound
-         (let ((info (quiver-pgtk-inspect)))
+         (let ((info (quiver-pgtk-test-inspect)))
            (unless (and (not (quiver--current-session))
                         (plist-get info :bound) (plist-get info :active)
                         (> (plist-get info :paints) 0))
@@ -452,6 +476,8 @@
         ('native-destroyed
          (quiver-pgtk-test-assert-cleared)
          (quiver-pgtk-test-log "Frame deletion and independent native widget destruction passed")
+         (funcall (quiver--renderer-clear quiver-pgtk-test-direct))
+         (setq quiver-pgtk-test-direct nil)
          (select-frame-set-input-focus quiver-pgtk-test-frame)
          (select-window quiver-pgtk-test-left)
          (set-window-buffer quiver-pgtk-test-left quiver-pgtk-test-buffer)
@@ -491,7 +517,7 @@
          ;; Remove the real native binding underneath the live Lisp session.
          ;; The geometry watcher must detect this without a new provider query
          ;; or a manually invoked refresh.
-         (quiver-pgtk-clear)
+         (quiver-pgtk-test-detach)
          (run-at-time .05 nil #'quiver-pgtk-test-step 'semantic-fallback))
         ('semantic-fallback
          (unless (eq (quiver--controller-for-window) quiver-pgtk-test-recovery-state)
@@ -506,15 +532,15 @@
            (if (< (float-time) quiver-pgtk-test-recovery-deadline)
                (run-at-time .05 nil #'quiver-pgtk-test-step 'semantic-fallback)
              (error "Native failure did not activate highlights: %S"
-                    (quiver-pgtk-inspect)))))
+                    (quiver-pgtk-test-inspect)))))
         ('semantic-recovered
          (unless (eq (quiver--controller-for-window) quiver-pgtk-test-recovery-state)
            (error "Recovery replaced the semantic controller"))
          (if (and (quiver--current-session)
                   (not (eq (quiver--current-session) quiver-pgtk-test-recovery-session))
                   (quiver--controller-native-ready (quiver--controller-for-window))
-                  (plist-get (quiver-pgtk-inspect) :active)
-                  (> (plist-get (quiver-pgtk-inspect) :paints) 0))
+                  (plist-get (quiver-pgtk-test-inspect) :active)
+                  (> (plist-get (quiver-pgtk-test-inspect) :paints) 0))
              (progn
                (quiver-pgtk-test-assert-drawn quiver-pgtk-test-left)
                (unless (and (eq quiver-pgtk-test-recovery-result
@@ -530,7 +556,7 @@
            (if (< (float-time) quiver-pgtk-test-recovery-deadline)
                (run-at-time .1 nil #'quiver-pgtk-test-step 'semantic-recovered)
              (error "Native retry did not restore rendering: %S"
-                    (quiver-pgtk-inspect)))))
+                    (quiver-pgtk-test-inspect)))))
         ('semantic-cleared
          (quiver-pgtk-test-assert-cleared)
          (quiver-pgtk-test-log "Installed auto semantic renderer and mode cleanup passed")
