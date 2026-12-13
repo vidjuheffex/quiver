@@ -297,8 +297,15 @@
                      :pid (emacs-pid) :clip (plist-get geometry :clip)
                      :curve (or (car (plist-get geometry :curves)) [])
                      :style (with-current-buffer buffer (quiver--style quiver-win32-frame))
-                     :source (vconcat source) :target (vconcat target)
+                     :source (vector (car source) (cdr source))
+                     :target (vector (car target) (cdr target))
                      :owner_clip (quiver--edges-to-clip (window-inside-pixel-edges owner))
+                     :source_row
+                     (let* ((edges (window-inside-pixel-edges owner))
+                            (rect (quiver-span-test-rect fixture source owner)))
+                       (quiver--float-vector
+                        (car edges) (+ (cadr edges) (nth 1 rect))
+                        (quiver--edge-width edges) (- (nth 3 rect) (nth 1 rect))))
                      :remote_clip (quiver--edges-to-clip (window-inside-pixel-edges other))
                      :source_click (quiver-win32-click-coordinate source-range owner
                                                                     (window-inside-pixel-edges owner))

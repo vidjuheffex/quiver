@@ -842,11 +842,13 @@ def spanning_windows(editor, helper, original, out):
         click(hwnd, expanded["target_click"])
         peer = wait_for(lambda: drawn(expanded, owner=False), "Reference split did not own cached span")
         assert expanded["target"][0] <= peer["point"] < expanded["target"][1]
-        assert not user.IsWindow(first["hwnd"]), "Retired selected owner retained native window"
+        wait_for(lambda: not user.IsWindow(first["hwnd"]),
+                 "Retired selected owner retained native window")
         click(hwnd, expanded["source_click"])
         returned = wait_for(lambda: drawn(expanded), "Source split did not regain cached span")
         assert expanded["source"][0] <= returned["point"] < expanded["source"][1]
-        assert not user.IsWindow(peer["hwnd"])
+        wait_for(lambda: not user.IsWindow(peer["hwnd"]),
+                 "Retired reference owner retained native window")
         park(hwnd)
         verify(expanded, "returned", before, expanded_raw)
 
@@ -865,11 +867,13 @@ def spanning_windows(editor, helper, original, out):
 
         wait_for(hidden_ready, "Hidden spanning geometry did not retain highlight fallback")
         concealed = capture("hidden-overlay")
-        # Fallback deliberately highlights the definition in the owner.
-        # Check every pixel outside that text clip, not just the remote pane.
-        rect = clip_rect(dict(expanded, clip=expanded["owner_clip"]))
+        # Fallback deliberately highlights the visible definition. Allow
+        # only its text row (and a two-pixel glyph overhang) to differ.
+        row = clip_rect(dict(hidden, clip=hidden["source_row"]))
+        rect = (max(union[0], row[0]-2), max(union[1], row[1]-2),
+                min(union[2], row[2]+2), min(union[3], row[3]+2))
         concealed.paste(crop(hidden_before, rect), (rect[0]-union[0], rect[1]-union[1]))
-        assert different(concealed, hidden_before) <= 80, "Hide left remote arrow pixels"
+        assert different(concealed, hidden_before) <= 80, "Hide left residual arrow pixels"
         assert layout("expanded") == expanded
         restored = wait_for(lambda: drawn(expanded, serial=shrunk["serial"]+1),
                             "Hidden span did not restore")

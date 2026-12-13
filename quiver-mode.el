@@ -593,30 +593,30 @@ remain exclusive.  This check never loads a native module."
   "Receive native SESSION's update result for its owning controller STATE.
 A retired controller or session must never clear a newer surface.
 A successfully hidden spanning drawing retains its binding and fallback."
-  (let ((ready (and (not err)
-                    (or (not (quiver--session-spanning session))
-                        (plist-get (quiver--session-last-geometry session) :curves))
-                    t)))
-    (when (and (quiver--controller-owned-p state)
-               (quiver--session-owned-p session)
-               (eq session (quiver--controller-renderer state))
-               ;; A successful steady-state repaint needs no semantic snapshot.
-               (or err (not (eq ready (quiver--controller-native-ready state)))))
-      (if (not (quiver--binding-current-p state))
-          (quiver--dispose state)
-        (if err
-            (progn
-              (setf (quiver--controller-renderer state) nil
-                    (quiver--controller-native-ready state) nil
-                    (quiver--controller-render-error state) err)
-              (quiver--clear-session session)
-              (quiver--sync-highlights state)
-              (quiver--schedule-native-retry state))
-          (setf (quiver--controller-native-ready state) ready
-                (quiver--controller-render-error state) nil
-                (quiver--controller-retry-delay state) nil)
-          (quiver--cancel-native-retry state)
-          (quiver--sync-highlights state))))))
+  (when (and (quiver--controller-owned-p state)
+             (quiver--session-owned-p session)
+             (eq session (quiver--controller-renderer state)))
+    (let ((ready (and (not err)
+                      (or (not (quiver--session-spanning session))
+                          (plist-get (quiver--session-last-geometry session) :curves))
+                      t)))
+      ;; A successful steady-state repaint needs no semantic snapshot.
+      (when (or err (not (eq ready (quiver--controller-native-ready state))))
+        (if (not (quiver--binding-current-p state))
+            (quiver--dispose state)
+          (if err
+              (progn
+                (setf (quiver--controller-renderer state) nil
+                      (quiver--controller-native-ready state) nil
+                      (quiver--controller-render-error state) err)
+                (quiver--clear-session session)
+                (quiver--sync-highlights state)
+                (quiver--schedule-native-retry state))
+            (setf (quiver--controller-native-ready state) ready
+                  (quiver--controller-render-error state) nil
+                  (quiver--controller-retry-delay state) nil)
+            (quiver--cancel-native-retry state)
+            (quiver--sync-highlights state)))))))
 
 (defun quiver--try-native (state)
   "Attach STATE's accepted binding, retaining highlights until update succeeds."

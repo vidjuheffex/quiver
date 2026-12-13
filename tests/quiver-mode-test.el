@@ -14,6 +14,7 @@
              (quiver--workspace-generation 0)
              (quiver-activation 'point)
              (quiver-window-scope 'selected)
+             (quiver-connection-scope 'window)
              (quiver--hover-timer nil)
              (quiver--hover-interval nil)
              (quiver--hover-owner nil)
