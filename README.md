@@ -195,7 +195,7 @@ and follow the prompts using F8 to inspect independent semantic splits.
 - `quiver-backend`: `auto` (native where available, otherwise highlights) or `highlight`. Auto mode keeps highlights if native attachment or a later update fails, and retries a supported graphical backend with exponential backoff (0.5–15 seconds) while the same binding remains eligible in its window. Recovery reuses the accepted semantic result without contacting the language server; it never compiles a module or replaces a manual drawing. Highlight-only and unsupported window systems do not retry.
 - `quiver-activation`: `point` (default), `hover`, or `both`.
 - `quiver-window-scope`: `selected` (default), or `visible` for simultaneous independent annotations in the selected frame.
-- `quiver-connection-scope`: `window` (default), or `frame` to connect visible endpoints in splits displaying the same buffer.
+- `quiver-connection-scope`: `window` (default), or `frame` to connect visible endpoints in compatible documents in the same frame.
 - `quiver-idle-delay`: 0.2 seconds by default for uncached point bindings.
 - `quiver-hover-delay`: 0.15 seconds of stable pointer hits before an uncached hover request.
 - `quiver-hover-poll-interval`: 0.1 seconds between passive pointer samples (minimum 0.05).
@@ -282,21 +282,34 @@ ordinary windows of the same frame:
 
 Connection scope is separate from activation scope: even with
 `quiver-window-scope` set to `selected`, a selected binding can connect to
-a visible occurrence in another view of the same buffer. The definition
-may itself be visible only in another split. Prefer placements in the
+a visible occurrence in another view or another compatible source file.
+The definition may itself be visible only in another split. Prefer placements in the
 activation window, preserve local routes, and reuse the remaining arrow
 budget for spanning paths. When visible-window activation produces
-multiple results for the same definition and document snapshot, the
+multiple results for the same qualified definition and connection, the
 selected-first controller owns the native drawing; other controllers
-retain local occurrence highlights. Changing ownership or connection
-scope reconciles accepted results without new provider requests. Native
-failure or absence of a drawable connection retains window-local
-highlight fallback. Manual drawing stays local.
+retain local occurrence highlights. Scrolling, resizing and showing
+another already captured document reconcile geometry without new
+provider requests. Native failure or absence of a drawable connection
+retains window-local highlight fallback. Manual drawing stays local.
 
-Only visible, single-row endpoints in the same buffer are supported.
-The rectangular frame-local clip can include intervening window UI;
-routing is not general obstacle avoidance. Connections between different
-files or separate top-level frames are not implemented.
+Both Eglot and lsp-mode support cross-file endpoints in ordinary local
+file buffers already enabled with the same Quiver provider and connected
+to the same server/workspace. Frame connection scope explicitly requests
+workspace references when the server supports them, alongside local
+document highlights where available. Switching between window and frame
+scope re-queries these providers because request coverage changes.
+The adapters capture compatible open documents before dispatch and flush
+their pending changes. Only exact file URIs and round-trip-validated
+coordinates from the server are accepted. No files are opened, no names
+are matched, and no cross-file highlights are written into another
+controller's window. If a document was not open and compatible when the
+request began, inspect a new binding or use `M-x quiver-refresh`.
+
+Only visible, single-row endpoints are drawn. The rectangular frame-local
+clip can include intervening window UI; routing is not general obstacle
+avoidance. Connections between separate top-level frames, remote/virtual
+documents and unrelated workspaces are not supported.
 
 ### Arrow appearance
 
@@ -326,7 +339,9 @@ Edits, narrowing, changes to the visited file or provider, and Eglot
 connection changes invalidate results. For cross-document changes Quiver
 uses a conservative generation: edits in any Quiver-managed visiting
 buffer or a save of any visited file invalidate cached results across the
-session. Unobserved changes (external disk changes, unsaved edits in
+session. Qualified endpoints additionally retain their target's buffer,
+tick, bounds, filename and provider/connection snapshot. Changes in a
+target document invalidate dependent drawings and cached results. Unobserved changes (external disk changes, unsaved edits in
 unmanaged buffers, server-side changes) are not tracked; expiry bounds
 reuse, but an active binding is not periodically refreshed. Failed or
 partial requests and nil results are not cached.
@@ -400,9 +415,18 @@ Use actual half-open buffer positions. Interactive commands `quiver-mark-source`
 (quiver-mode 1)
 ```
 
-A provider receives a `quiver-query` containing the buffer, owning window, that window's point or hover position, modification tick and provider identity, plus cache-context metadata. It calls `deliver` once with a `quiver-result` or nil. All ranges are half-open integer Emacs buffer positions in the query buffer. A definition is optional; references without a local definition are highlighted. The queried point must be within a reported range. A synchronous provider returns nil after delivering; an asynchronous provider can return a zero-argument cancellation function and deliver later on the Emacs main thread. Results are rejected after edits, relevant context changes, cancellation or mode disable. Providers must not modify the buffer. Providers can set the buffer-local `quiver-provider-context-function` to return a cheap, stable, eq-comparable connection or revision token. Set `:uncacheable t` in a `quiver-result` for partial or transient results that should not be reused.
+A provider receives a `quiver-query` containing the buffer, owning window, that window's point or hover position, modification tick and provider identity, plus cache-context metadata. It calls `deliver` once with a `quiver-result` or nil. Legacy ranges are half-open integer Emacs buffer positions in the query buffer. A definition is optional; local references without a drawable definition are highlighted. The queried point must be within a reported range. A synchronous provider returns nil after delivering; an asynchronous provider can return a zero-argument cancellation function and deliver later on the Emacs main thread. Results are rejected after edits, relevant context changes, cancellation or mode disable. Providers must not modify the buffer. Providers can set the buffer-local `quiver-provider-context-function` to return a cheap, stable, eq-comparable connection or revision token. Set `:uncacheable t` in a `quiver-result` for partial or transient results that should not be reused.
 
-Both LSP adapters share `quiver-lsp.el`: capability-based request selection, reference fallback parameters, plist/hash-table response normalization, range round-trip validation, local/ambiguous definition filtering, asynchronous collection, stale-result rejection and deferred delivery. Client adapters handle connection identity, pending edits, negotiated coordinate conversion and transport. They reuse the existing client session. Eglot uses logical cancellation; lsp-mode additionally cancels outstanding transport requests by unique token and enforces per-request timeouts. Client-private helpers are isolated in their respective adapters. Future client releases may require compatibility updates. `make lsp-mode-test` exercises the real lsp-mode client over stdio with a deterministic Python 3 fixture; install lsp-mode separately to run it.
+For a cross-document result, a provider can capture another enabled compatible
+buffer before dispatch using `(quiver-document-snapshot buffer)`. If that
+returns a snapshot, report an endpoint as
+`(make-quiver-location :document snapshot :range '(20 . 26))`.
+A qualified location uses the target's own half-open buffer positions.
+Both documents must use the same provider and non-nil connection token.
+Existing providers returning only cons ranges require no changes. Do not
+capture the remote revision after receiving an asynchronous result.
+
+Both LSP adapters share `quiver-lsp.el`: capability-based request selection, reference parameters, plist/hash-table normalization, qualified document resolution, range round-trip validation, ambiguous definition filtering, asynchronous collection, stale-result rejection and deferred delivery. Client adapters handle connection identity, pending edits, negotiated coordinate conversion and transport. They reuse the existing client session. Eglot uses logical cancellation; lsp-mode additionally cancels outstanding transport requests by unique token and enforces per-request timeouts. Client-private helpers are isolated in their respective adapters. Future client releases may require compatibility updates. `make lsp-mode-test` exercises the real lsp-mode client over stdio with a deterministic Python 3 fixture; install lsp-mode separately to run it.
 
 ## Status and limitations
 
@@ -416,7 +440,7 @@ a desktop maintainer check. The ERT suite includes real Lisp scope tests
 (skipped without elisp-scope), plus a real lsp-mode stdio integration test.
 See GitHub Actions for the current automated test and build results.
 
-- Automatic annotations are limited to the selected frame, with selected-window scope by default and opt-in visible-window scope. Arrows stay in one document; opt-in frame connection scope can span splits displaying that buffer. No cross-file or cross-frame arrows. Automatic annotations clear on known graphical focus loss or minibuffer activation. Manual drawings stay pinned to their target window until cleared or that window stops displaying its buffer.
+- Automatic annotations are limited to the selected frame, with selected-window scope by default and opt-in visible-window scope. Opt-in frame connection scope can span compatible open documents; no cross-frame arrows. Automatic annotations clear on known graphical focus loss or minibuffer activation. Manual drawings stay pinned to their target window until cleared or that window stops displaying its buffer.
 - Visible, single-row endpoints and adaptive Bézier routing; unrelated glyphs are not obstacles.
 - On macOS, each drawing owns its own clipped CoreAnimation layer tree and weak view reference. Initial binding uses temporary frame-title matching. X11 binds by the inner window ID.
 - Eglot's existing highlighting is unchanged, so it can issue redundant document-highlight requests. Emacs 30's Eglot piggybacks highlighting on hover, while 31 has a separate ElDoc function. Neither inspected version offers a shared snapshot-identified result; Quiver deliberately avoids intercepting those private request paths.
