@@ -441,6 +441,101 @@ def lifecycle(editor, helper, geom, out, before):
                 process.wait(timeout=8)
 
 
+def live_dpi_transition(editor, helper, dpi_lab, original, out):
+    """Change real desktop DPI while one Emacs frame remains alive.
+
+    This exercises stale-raster retirement and fresh attachment, not the
+    future installed renderer's automatic recovery or two-monitor moves.
+    Only the disposable CI desktop can run the scale setter.
+    """
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    hwnd, pid = original["hwnd"], original["pid"]
+    worker = None
+    overlay = None
+    root = out / "live-dpi"
+    root.mkdir(exist_ok=True)
+    try:
+        for index, percent in enumerate((150, 125, 150)):
+            stage = root / f"{index}-{percent}"
+            stage.mkdir(exist_ok=True)
+            if index:
+                assert worker.poll() is None and user.IsWindowVisible(overlay), (
+                    "Expected an active native raster before changing DPI"
+                )
+                old_overlay = overlay
+                old_stage = root / f"{index-1}-{(150, 125, 150)[index-1]}"
+                subprocess.run([str(dpi_lab), "set", str(percent)], check=True)
+                wait_retired(worker, old_overlay)
+                old_log = (old_stage / "helper.log").read_text()
+                assert any(reason in old_log for reason in (
+                    "retired: overlay DPI changed",
+                    "retired: DPI or monitor changed",
+                    "retired: client size changed",
+                    "retired: client geometry unavailable",
+                )), f"Old raster did not report geometry invalidation: {old_log}"
+                assert editor.poll() is None and user.IsWindow(hwnd)
+                print(f"Win32 live DPI change to {percent}% retired old raster", flush=True)
+                # Let the real WM_DPICHANGED/DWM transition reach Emacs.
+                # The next native HWND must independently report the new DPI.
+                time.sleep(1)
+            geom = fixture_command(editor, out, "geometry")
+            assert (geom["hwnd"], geom["pid"]) == (hwnd, pid), (
+                "DPI transition replaced the original Emacs frame or process"
+            )
+            activate(geom)
+            click(hwnd, geom["target_click"])
+            assert_point(out, geom["target"])
+            click(hwnd, geom["source_click"])
+            assert_point(out, geom["source"])
+            park(hwnd)
+            bounds = clip_rect(geom)
+            sx, sy, right, bottom = bounds
+            w, h = right-sx, bottom-sy
+            assert 0 <= sx < right <= user.GetSystemMetrics(0)
+            assert 0 <= sy < bottom <= user.GetSystemMetrics(1)
+            before = screenshot(stage / "before.png", bounds)
+            (stage / "geometry.json").write_text(json.dumps(geom), encoding="utf-8")
+            worker, overlay = open_worker(helper, geom, stage)
+            actual_dpi = user.GetDpiForWindow(overlay)
+            owner_dpi = user.GetDpiForWindow(hwnd)
+            assert actual_dpi == 96*percent//100 and owner_dpi > 0, (
+                f"Requested {percent}%, native DPI owner={owner_dpi}, overlay={actual_dpi}"
+            )
+            # Independently check the DPI ratio, allowing endpoint rounding.
+            # A system-aware Emacs can keep its original DPI while DWM
+            # scales its physical client area on a changed desktop.
+            ratio = actual_dpi / owner_dpi
+            logical_w, logical_h = geom["clip"][2:]
+            assert abs(w-logical_w*ratio) <= 2 and abs(h-logical_h*ratio) <= 2, (
+                f"Unexpected owner-to-physical mapping: {logical_w}x{logical_h}, "
+                f"{w}x{h}, DPI {owner_dpi}->{actual_dpi}"
+            )
+            raw = (stage / "surface.bgra").read_bytes()
+            ix, iy = compare(stage, before, screenshot(stage / "overlay.png", bounds), raw)
+            assert_curve_geometry(geom, w, h, raw)
+            hit = user.WindowFromPoint(W.POINT(sx+ix, sy+iy))
+            assert user.GetAncestor(hit, 2) == hwnd, "Scaled stroke intercepts input"
+            click(hwnd, geom["target_click"])
+            assert_point(out, geom["target"])
+            click(hwnd, geom["source_click"])
+            assert_point(out, geom["source"])
+            park(hwnd)
+            assert user.GetForegroundWindow() == hwnd
+            print(f"Win32 live DPI {percent}%: same HWND={hwnd}, PID={pid}, "
+                  f"owner={owner_dpi}, overlay={actual_dpi}, "
+                  f"logical={logical_w}x{logical_h}, physical={w}x{h}", flush=True)
+        assert user.PostMessageW(overlay, 0x0010, 0, 0)
+        wait_retired(worker, overlay)
+        after = screenshot(stage / "after.png", bounds)
+        remaining = sum(a != b for a, b in zip(before.getdata(), after.getdata()))
+        assert remaining <= 80, f"Live DPI test left {remaining} residual pixels"
+        print("Win32 live 150% -> 125% -> 150% reattachment passed on same frame", flush=True)
+    finally:
+        if worker is not None and worker.poll() is None:
+            worker.terminate()
+            worker.wait(timeout=8)
+
+
 def main(emacs, helper, out):
     out.mkdir(parents=True, exist_ok=True)
     # A real GUI desktop is required; a session-zero or locked runner
@@ -529,6 +624,10 @@ def main(emacs, helper, out):
                 lifecycle(editor, helper, geom, out, before)
             else:
                 print(f"Win32 real {expected_scale}% static rendering and click-through passed", flush=True)
+                if expected_scale == 150 and os.environ.get("QUIVER_PROBE_DPI_LAB"):
+                    live_dpi_transition(editor, helper,
+                                        Path(os.environ["QUIVER_PROBE_DPI_LAB"]),
+                                        geom, out)
         finally:
             if worker is not None and worker.poll() is None:
                 worker.terminate()

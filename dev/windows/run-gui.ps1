@@ -74,6 +74,9 @@ try {
         & $dpiLab set $ScalePercent
         if ($LASTEXITCODE -ne 0) { throw 'Cannot set requested desktop scale' }
         Start-Sleep -Seconds 2
+        if ($ScalePercent -eq 150) {
+            $env:QUIVER_PROBE_DPI_LAB = $dpiLab
+        }
     }
     & python dev/windows/run-probe.py $EmacsExe $helper $OutputDirectory 2>&1 |
         Tee-Object (Join-Path $OutputDirectory 'probe.log')
@@ -90,4 +93,5 @@ try {
         if ($restoreFailed) { throw 'Could not restore original desktop scale/resolution' }
     }
     Remove-Item Env:QUIVER_PROBE_SCALE -ErrorAction SilentlyContinue
+    Remove-Item Env:QUIVER_PROBE_DPI_LAB -ErrorAction SilentlyContinue
 }

@@ -106,8 +106,26 @@ covered, physical clicks and cleanup. At 100%, restoring from minimize
 exposed a transient invalid client rectangle/transform. The helper
 hides while waiting for geometry to settle (at most 500 ms) and still
 retires persistent invalidation or a genuine DPI/monitor change.
-The 150% and updated lifecycle tests require fresh CI.
-Live DPI changes and mixed monitors,
-non-96-DPI full lifecycle, recovery, additional Windows/Emacs versions
-and production transport/build/install integration remain separate
+The updated 100% lifecycle and both 125%/150% static lanes passed.
+At 150%, the runner switched to 1920x1080 and exposed a real 144-DPI
+desktop. Rendering produced 982 stroke pixels, 432 antialiased, zero
+blend errors or unrelated changes, 91/91 physical cubic samples and
+zero residual pixels, with successful physical clicks.
+
+## Live DPI invalidation and reattachment
+
+The 150% CI lane additionally changes the real desktop scale to 125%
+and back to 150% with the same Emacs process and frame still alive.
+It requires retirement of each old raster, unchanged HWND/PID, new
+shared Lisp geometry and a freshly attached helper. The new overlay's
+DPI and the owner-to-physical pixel ratio are asserted independently;
+pixel composition, cubic placement, click-through and cleanup are
+rechecked at each scale. The existing CI-only scale setter is reused,
+and the outer PowerShell finally block restores the original display
+scale and mode. The live transition extension is pending CI.
+
+A live change on one display is not a mixed-monitor movement test.
+Actual two-monitor transitions, full lifecycle at high DPI, automatic
+installed renderer recovery, additional Windows/Emacs versions and
+production transport/build/install integration remain separate
 milestones. Windows still uses highlights in the installed package.
