@@ -97,7 +97,49 @@
     (make-quiver-multi-entry :window window :buffer buffer
                              :source source :target target)))
 
-(defun quiver-multi-click (entry)
+(defun quiver-multi-state-summary ()
+  "Record actual input and semantic state without modifying it."
+  (list :focus (frame-focus-state quiver-multi-frame)
+        :selected-frame (eq (selected-frame) quiver-multi-frame)
+        :minibuffer (and (active-minibuffer-window) t)
+        :scope quiver-window-scope
+        :current-buffer (buffer-name)
+        :command this-command
+        :tracking track-mouse
+        :generation quiver--workspace-generation
+        :windows
+        (mapcar
+         (lambda (entry)
+           (let* ((window (quiver-multi-entry-window entry))
+                  (state (quiver--controller-for-window window))
+                  (query (and state (quiver--controller-query state))))
+             (list :window window
+                   :point (and (window-live-p window) (window-point window))
+                   :query-position (and query (quiver-query-position query))
+                   :definition (and state (quiver--controller-result state)
+                                    (quiver-result-definition
+                                     (quiver--controller-result state)))
+                   :target (quiver-multi-entry-target entry)
+                   :controller (and state t)
+                   :old-session-owned (quiver--session-owned-p
+                                       (quiver-multi-entry-session entry)))))
+         quiver-multi-entries)))
+
+(defun quiver-multi-trace-match (function state query)
+  "Log a failed reconciliation, preserving the original predicate."
+  (let ((matched (funcall function state query)))
+    (unless matched
+      (let ((old (quiver--controller-query state)))
+        (quiver-multi-log "Semantic retirement: old position=%S tick=%S generation=%S; new position=%S tick=%S generation=%S; %S"
+                          (quiver-query-position old) (quiver-query-tick old)
+                          (quiver-query-generation old)
+                          (and query (quiver-query-position query))
+                          (and query (quiver-query-tick query))
+                          (and query (quiver-query-generation query))
+                          (quiver-multi-state-summary))))
+    matched))
+
+(defun quiver-multi-click (entry next-stage)
   (let* ((window (quiver-multi-entry-window entry))
          (buffer (quiver-multi-entry-buffer entry))
          (edges (window-inside-pixel-edges window))
@@ -111,9 +153,11 @@
            "xdotool" "mousemove" "--window"
            (format "%s" (frame-parameter quiver-multi-frame 'window-id))
            (number-to-string (+ (car edges) (floor (+ (car rect) 2))))
-           (number-to-string (+ (cadr edges) (floor (/ (+ (nth 1 rect) (nth 3 rect)) 2))))
-           "click" "1"))
-      (quiver--free-range range))))
+           (number-to-string (+ (cadr edges) (floor (/ (+ (nth 1 rect) (nth 3 rect)) 2))))))
+      (quiver--free-range range))
+    ;; Allow the window manager and Emacs to process motion before press,
+    ;; as in the nested Wayland physical input fixture.
+    (run-at-time .2 nil #'quiver-multi-step (list 'pointer-down next-stage))))
 
 (defun quiver-multi-check-click (entry)
   (let ((window (quiver-multi-entry-window entry))
@@ -233,7 +277,12 @@
          (redisplay t)
          (run-at-time .5 nil #'quiver-multi-step 'draw))
         ('draw
+         ;; Automatic rendering is focus-sensitive. Activate the actual
+         ;; WM client before taking the baseline and enabling the mode.
+         (quiver-multi-run "xdotool" "windowactivate" "--sync"
+                           (format "%s" (frame-parameter quiver-multi-frame 'outer-window-id)))
          (quiver-multi-run "xdotool" "mousemove" "10" "10")
+         (advice-add 'quiver--controller-matches-query-p :around #'quiver-multi-trace-match)
          (quiver-multi-shot "before")
          (quiver-visible-test-enable
           (mapcar (lambda (entry)
@@ -277,14 +326,22 @@
                                                  "tests/quiver-x11-multi-pixels.py"
                                                  quiver-multi-output "--stack"))
          (quiver-multi-shot "overlay")
-         (quiver-multi-click (car quiver-multi-entries))
-         (run-at-time .35 nil #'quiver-multi-step 'clicked-a))
+         (quiver-multi-click (car quiver-multi-entries) 'clicked-a))
+        (`(pointer-down ,next-stage)
+         (quiver-multi-log "Before physical press: %S" (quiver-multi-state-summary))
+         (quiver-multi-run "xdotool" "mousedown" "1")
+         (run-at-time .12 nil #'quiver-multi-step (list 'pointer-up next-stage)))
+        (`(pointer-up ,next-stage)
+         (quiver-multi-run "xdotool" "mouseup" "1")
+         (run-at-time .5 nil #'quiver-multi-step next-stage))
         ('clicked-a
          (quiver-multi-check-click (car quiver-multi-entries))
-         (quiver-multi-click (cadr quiver-multi-entries))
-         (run-at-time .35 nil #'quiver-multi-step 'clicked-b))
+         (quiver-multi-log "After first click: %S" (quiver-multi-state-summary))
+         (mapc #'quiver-multi-same-owner quiver-multi-entries)
+         (quiver-multi-click (cadr quiver-multi-entries) 'clicked-b))
         ('clicked-b
          (quiver-multi-check-click (cadr quiver-multi-entries))
+         (quiver-multi-log "After second click: %S" (quiver-multi-state-summary))
          (mapc #'quiver-multi-same-owner quiver-multi-entries)
          (quiver-multi-log "X11 simultaneous physical clicks passed")
          (quiver-multi-run "xdotool" "mousemove" "10" "10")
@@ -438,6 +495,8 @@
         (_ (error "Unknown test stage %S" stage)))
     (error
      (quiver-multi-log "X11 multi-window failure at %S: %S" stage err)
+     (quiver-multi-log "Semantic input diagnostics: %S"
+                       (ignore-errors (quiver-multi-state-summary)))
      (dolist (entry quiver-multi-entries)
        (when (quiver-multi-entry-session entry)
          (quiver-multi-log "Native diagnostics: %S"
