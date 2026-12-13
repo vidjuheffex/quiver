@@ -19,6 +19,8 @@
   highlights and can resume after the manual drawing clears.
 - Programmatic scrolling reconciles semantic bindings. X11 focus handling
   distinguishes transient input grabs from genuine application switches.
+  A single scoped activity watch reconciles missed focus notifications
+  without querying providers during unchanged focused ticks.
 
 ### Native rendering
 

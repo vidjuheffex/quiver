@@ -182,6 +182,20 @@ physical click and ownership assertions and additionally switches to an
 external X client and back, requiring complete native cleanup and cached
 restoration without provider queries. The complete Emacs GUI regression passed in all four X11 scenarios.
 
+The release CI subsequently failed in the alpha scenario: Emacs and the
+WM both reported focus loss, but the two semantic controllers remained
+registered. The conditional recheck could not help if no observation
+occurred during the transition. A single 500 ms X11 activity watch now
+runs only while the selected X11 frame displays a managed document, even
+when that frame is unfocused. It compares effective activity with the
+last semantic observation and performs no semantic work on unchanged
+focused ticks. Focus hooks remain the immediate path, and the existing
+EWMH corroboration still protects temporary input grabs. The watch stops
+when the relevant frame/documents are no longer displayed or the last
+managed buffer is disabled. The unit test simulates lost notifications
+on both loss and return; the actual GUI focus and cached restoration
+assertions remain required. Release CI must validate this correction.
+
 ### Release preparation
 
 PR #27 completed the end-to-end public-scope validation. Its
