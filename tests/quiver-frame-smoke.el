@@ -1,0 +1,386 @@
+;;; quiver-frame-smoke.el --- Real independent graphical frames -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+(require 'quiver)
+(load (expand-file-name "tests/quiver-visible-fixture.el" quiver--directory) nil t)
+(require 'json)
+
+(defvar quiver-frame-test-a nil)
+(defvar quiver-frame-test-b nil)
+(defvar quiver-frame-test-wa nil)
+(defvar quiver-frame-test-wb nil)
+(defvar quiver-frame-test-shared nil)
+(defvar quiver-frame-test-other nil)
+(defvar quiver-frame-test-sa nil)
+(defvar quiver-frame-test-sb nil)
+(defvar quiver-frame-test-ra nil)
+(defvar quiver-frame-test-rb nil)
+(defvar quiver-frame-test-focus-timer nil)
+(defvar quiver-frame-test-deadline nil)
+(defvar quiver-frame-test-output (getenv "QUIVER_PROBE_OUTPUT"))
+(defvar quiver-frame-test-client nil)
+
+(defun quiver-frame-test-log (format-string &rest args)
+  (let ((line (concat (apply #'format format-string args) "\n")))
+    (princ line #'external-debugging-output)
+    (when quiver-frame-test-output
+      (make-directory quiver-frame-test-output t)
+      (write-region line nil
+                    (expand-file-name "frame-smoke.log" quiver-frame-test-output)
+                    'append 'silent))))
+
+(defun quiver-frame-test-buffer (name)
+  "Create a real displayed definition/reference fixture."
+  (let ((buffer (generate-new-buffer name))
+        source target)
+    (with-current-buffer buffer
+      (setq-local mode-line-format nil cursor-type nil truncate-lines t
+                  quiver-line-width 3.0 quiver-opacity .65)
+      (insert name "\n\n    ")
+      (setq source (cons (point) (+ (point) 5)))
+      (insert "alpha   definition\n\n      text under the route\n\n                 ")
+      (setq target (cons (point) (+ (point) 5)))
+      (insert "bravo   reference\n\n")
+      (dotimes (i 80) (insert (format "Fixture line %02d\n" i)))
+      (set-buffer-modified-p nil))
+    (list buffer source target)))
+
+(defun quiver-frame-test-view (window spec)
+  (set-window-buffer window (car spec))
+  (set-window-start window 1)
+  (set-window-point window (car (nth 1 spec))))
+
+(defun quiver-frame-test-info (session)
+  (funcall (quiver--renderer-inspect (quiver--session-renderer session))))
+
+(defun quiver-frame-test-ready (window)
+  "Return a real acknowledged native drawing with its own frame clip."
+  (when-let* ((session (quiver-visible-test-ready window)))
+    (let* ((info (quiver-frame-test-info session))
+           (frame (window-frame window))
+           (geometry (quiver--session-last-geometry session))
+           (clip (plist-get geometry :clip)))
+      (when (and (equal clip (quiver--edges-to-clip (window-inside-pixel-edges window)))
+                 (pcase (window-system frame)
+                   ('pgtk (and (plist-get info :bound) (plist-get info :active)
+                               (plist-get info :mapped)
+                               (> (plist-get info :paints) 0)))
+                   ('ns (and (plist-get info :bound) (plist-get info :attached)
+                             (= 1 (plist-get info :curves))
+                             (= (aref clip 2) (plist-get info :clip-width))
+                             (= (aref clip 3) (plist-get info :clip-height))))
+                   ('x (and (plist-get info :mapped)
+                            (> (or (plist-get info :window) 0) 0)
+                            (= 0 (or (plist-get info :input-rectangles) -1))))
+                   ('w32 (and (plist-get info :bound) (plist-get info :mapped)
+                              (eq (plist-get info :status) 'drawn)
+                              (> (or (plist-get info :window) 0) 0)))))
+        session))))
+
+(defun quiver-frame-test-pair ()
+  (let ((a (quiver-frame-test-ready quiver-frame-test-wa))
+        (b (quiver-frame-test-ready quiver-frame-test-wb)))
+    (when (and a b)
+      (unless (and (= 2 (length quiver--sessions)) (= 2 (length quiver--controllers))
+                   (not (eq (quiver--session-renderer a) (quiver--session-renderer b))))
+        (error "Expected two independent native frame owners"))
+      (when (memq window-system '(x w32))
+        (when (equal (plist-get (quiver-frame-test-info a) :window)
+                     (plist-get (quiver-frame-test-info b) :window))
+          (error "Frames share a native surface")))
+      (list a b))))
+
+(defun quiver-frame-test-requests (spec)
+  (with-current-buffer (car spec) quiver--requests))
+
+(defun quiver-frame-test-assert-requests ()
+  (unless (and (= (quiver-frame-test-requests quiver-frame-test-shared) quiver-frame-test-ra)
+               (= (quiver-frame-test-requests quiver-frame-test-other) quiver-frame-test-rb))
+    (error "Frame geometry/focus change repeated a provider query")))
+
+(defun quiver-frame-test-assert-a ()
+  (unless (eq quiver-frame-test-sa (quiver-frame-test-ready quiver-frame-test-wa))
+    (error "Independent frame A lost its drawing")))
+
+(defun quiver-frame-test-focus (frame)
+  "Request actual graphical activation, without modifying either point."
+  (select-frame-set-input-focus frame)
+  (when (eq window-system 'x)
+    (unless (= 0 (call-process "xdotool" nil nil nil "windowactivate" "--sync"
+                               (format "%s" (frame-parameter frame 'outer-window-id))))
+      (error "Could not activate X11 frame"))))
+
+(defun quiver-frame-test-focus-p (frame)
+  ;; Wayland compositors may decline client-requested activation of
+  ;; an already mapped toplevel. Verify selected ownership and group
+  ;; focus there; X11/NS/Win32 also require the requested frame active.
+  (and (eq (selected-frame) frame)
+       (if (eq window-system 'pgtk)
+           (quiver--frame-group-active-p (quiver--frame-group))
+         (quiver--frame-active-p frame))))
+
+(defun quiver-frame-test-shot (name)
+  "Capture real X11/Wayland presentation, retaining native state separately."
+  (when (and quiver-frame-test-output (memq window-system '(x pgtk)))
+    (let ((process-environment (copy-sequence process-environment)))
+      (when (eq window-system 'pgtk)
+        (setenv "DISPLAY" (getenv "QUIVER_CAPTURE_DISPLAY")))
+      (unless (= 0 (call-process "scrot" nil nil nil "-o"
+                                 (expand-file-name (concat name ".png")
+                                                   quiver-frame-test-output)))
+        (error "Could not capture graphical frame evidence")))))
+
+(defun quiver-frame-test-next (stage)
+  (setq quiver-frame-test-deadline (+ (float-time) 12))
+  (redisplay t)
+  (run-at-time .4 nil #'quiver-frame-test-step stage))
+
+(defun quiver-frame-test-retry (stage)
+  (if (< (float-time) quiver-frame-test-deadline)
+      (run-at-time .15 nil #'quiver-frame-test-step stage)
+    (error "Timed out at %S: selection=%S admission=%S controllers=%S"
+           stage (selected-frame) (quiver--compute-admitted-frames)
+           (mapcar (lambda (entry)
+                     (list (car entry)
+                           (quiver--controller-render-error (cdr entry))))
+                   quiver--controllers))))
+
+(defun quiver-frame-test-external-id ()
+  (with-temp-buffer
+    (when (= 0 (call-process "xdotool" nil t nil "search" "--name"
+                             "^Quiver external frame focus$"))
+      (car (split-string (buffer-string) "\n" t)))))
+
+(defun quiver-frame-test-cleanup ()
+  (when (process-live-p quiver-frame-test-client)
+    (delete-process quiver-frame-test-client))
+  (dolist (spec (list quiver-frame-test-shared quiver-frame-test-other))
+    (when spec (quiver-visible-test-disable (car spec))))
+  (when (frame-live-p quiver-frame-test-b)
+    (delete-frame quiver-frame-test-b))
+  (setq quiver-frame-scope 'selected quiver-connection-scope 'window
+        quiver-window-scope 'selected)
+  (unless (and (null quiver--sessions) (null quiver--controllers))
+    (error "Frame fixture retained native/semantic resources")))
+
+(defun quiver-frame-test-finish ()
+  (quiver-frame-test-cleanup)
+  (quiver-frame-test-log "Independent native frames: same/different documents, frame handoff, recovery, visibility, scope and deletion passed")
+  (when quiver-frame-test-output
+    (with-temp-file (expand-file-name "frame-smoke-passed.txt" quiver-frame-test-output)
+      (insert "passed\n")))
+  (if (eq window-system 'ns)
+      (message "Quiver native multi-frame smoke passed")
+    (kill-emacs 0)))
+
+(defun quiver-frame-test-step (stage)
+  (condition-case err
+      (pcase stage
+        ('start
+         (unless (memq window-system '(x pgtk w32 ns))
+           (error "Expected a real native graphical Emacs"))
+         (when quiver-frame-test-output (make-directory quiver-frame-test-output t))
+         (setq quiver-frame-scope 'visible quiver-connection-scope 'frame
+               quiver-window-scope 'selected quiver-activation 'point
+               quiver-frame-test-a (selected-frame))
+         (delete-other-windows)
+         (let ((parameters '((menu-bar-lines . 0) (tool-bar-lines . 0)
+                             (tab-bar-lines . 0) (cursor-type . nil)
+                             (vertical-scroll-bars . nil)
+                             (horizontal-scroll-bars . nil)
+                             (background-color . "#20242c")
+                             (foreground-color . "#eeeeee"))))
+           (modify-frame-parameters quiver-frame-test-a
+                                    (append '((name . "Quiver frame A") (title . "Quiver frame A"))
+                                            parameters))
+           (unless (eq window-system 'pgtk)
+             (set-frame-size quiver-frame-test-a 42 18)
+             (set-frame-position quiver-frame-test-a 35 80))
+           (setq quiver-frame-test-wa (frame-selected-window quiver-frame-test-a)
+                 quiver-frame-test-shared (quiver-frame-test-buffer "*Shared source*")
+                 quiver-frame-test-other (quiver-frame-test-buffer "*Other source*"))
+           (quiver-frame-test-view quiver-frame-test-wa quiver-frame-test-shared)
+           (setq quiver-frame-test-b
+                 (make-frame
+                  (append '((name . "Quiver frame B") (title . "Quiver frame B"))
+                          (if (eq window-system 'pgtk)
+                              '((undecorated . t) (fullscreen . fullboth))
+                            '((left . 540) (top . 110) (width . 42) (height . 18)))
+                          parameters))))
+         (setq quiver-frame-test-wb (frame-selected-window quiver-frame-test-b))
+         (quiver-frame-test-view quiver-frame-test-wb quiver-frame-test-shared)
+         (dolist (frame (list quiver-frame-test-a quiver-frame-test-b))
+           (set-face-foreground 'quiver-stroke "#00ffff" frame))
+         (quiver-frame-test-next 'mapped))
+        ('mapped
+         (if (not (and (eq (frame-visible-p quiver-frame-test-a) t)
+                       (eq (frame-visible-p quiver-frame-test-b) t)))
+             (quiver-frame-test-retry stage)
+           (quiver-frame-test-focus quiver-frame-test-b)
+           (quiver-visible-test-enable
+            (mapcar (lambda (window) (cons window (cdr quiver-frame-test-shared)))
+                    (list quiver-frame-test-wa quiver-frame-test-wb)))
+           (setq quiver-window-scope 'selected)
+           (quiver-frame-test-next 'same)))
+        ('same
+         (let ((pair (quiver-frame-test-pair)))
+           (if (not pair) (quiver-frame-test-retry stage)
+             (setq quiver-frame-test-sa (car pair) quiver-frame-test-sb (cadr pair)
+                   quiver-frame-test-ra (quiver-frame-test-requests quiver-frame-test-shared)
+                   quiver-frame-test-focus-timer quiver--focus-watch-timer)
+             (unless (and (<= 1 quiver-frame-test-ra 2)
+                          (timerp quiver-frame-test-focus-timer))
+               (error "Unexpected same-document provider/focus work"))
+             (quiver-frame-test-log "Both frames draw the identical semantic binding independently")
+             (quiver-frame-test-shot "same-document")
+             (quiver-frame-test-focus quiver-frame-test-a)
+             (quiver-frame-test-next 'handoff))))
+        ('handoff
+         (if (not (quiver-frame-test-focus-p quiver-frame-test-a))
+             (quiver-frame-test-retry stage)
+           (quiver-frame-test-assert-a)
+           (unless (and (eq quiver-frame-test-sb
+                            (quiver-frame-test-ready quiver-frame-test-wb))
+                        (= quiver-frame-test-ra
+                           (quiver-frame-test-requests quiver-frame-test-shared))
+                        (eq quiver-frame-test-focus-timer quiver--focus-watch-timer))
+             (error "Frame focus handoff replaced a drawing or queried semantics"))
+           (quiver-frame-test-view quiver-frame-test-wb quiver-frame-test-other)
+           (quiver-visible-test-enable
+            (list (cons quiver-frame-test-wb (cdr quiver-frame-test-other))))
+           (setq quiver-window-scope 'selected)
+           (quiver-frame-test-next 'distinct)))
+        ('distinct
+         (let ((pair (quiver-frame-test-pair)))
+           (if (not pair) (quiver-frame-test-retry stage)
+             (quiver-frame-test-assert-a)
+             (when (quiver--session-owned-p quiver-frame-test-sb)
+               (error "Replaced document retained its old frame session"))
+             (setq quiver-frame-test-sb (cadr pair)
+                   quiver-frame-test-rb (quiver-frame-test-requests quiver-frame-test-other))
+             (unless (= quiver-frame-test-rb 1) (error "Unexpected second-document queries"))
+             (quiver-frame-test-assert-requests)
+             (quiver-frame-test-shot "different-documents")
+             ;; Wayland's compositor owns toplevel placement. Other
+             ;; backends can exercise an actual background frame move/resize.
+             (unless (eq window-system 'pgtk)
+               (set-frame-position quiver-frame-test-b 490 135)
+               (set-frame-size quiver-frame-test-b 45 20))
+             (quiver-frame-test-next 'resized))))
+        ('resized
+         (let ((pair (quiver-frame-test-pair)))
+           (if (not pair) (quiver-frame-test-retry stage)
+             (quiver-frame-test-assert-a)
+             (quiver-frame-test-assert-requests)
+             (setq quiver-frame-test-sb (cadr pair))
+             ;; Inject a renderer failure through the installed native
+             ;; session. The real backend clear and retry must be isolated.
+             (quiver--render-failed quiver-frame-test-sb '(error "Injected frame renderer loss"))
+             (quiver-frame-test-assert-a)
+             (let ((controller (quiver--controller-for-window quiver-frame-test-wb)))
+               (unless (and controller (not (quiver--controller-native-ready controller))
+                            (= 2 (length (quiver--controller-overlays controller))))
+                 (error "Failed frame did not fall back to its own highlights")))
+             (quiver-frame-test-next 'recovered))))
+        ('recovered
+         (let ((pair (quiver-frame-test-pair)))
+           (if (not pair) (quiver-frame-test-retry stage)
+             (quiver-frame-test-assert-a)
+             (quiver-frame-test-assert-requests)
+             (when (eq (cadr pair) quiver-frame-test-sb)
+               (error "Native retry reused retired frame session"))
+             (setq quiver-frame-test-sb (cadr pair))
+             (quiver-frame-test-focus quiver-frame-test-a)
+             (make-frame-invisible quiver-frame-test-b)
+             (quiver-frame-test-next 'hidden))))
+        ('hidden
+         (if (or (frame-visible-p quiver-frame-test-b)
+                 (quiver--controller-for-window quiver-frame-test-wb))
+             (quiver-frame-test-retry stage)
+           (quiver-frame-test-assert-a)
+           (when (quiver--session-owned-p quiver-frame-test-sb)
+             (error "Invisible frame retained its native drawing"))
+           (make-frame-visible quiver-frame-test-b)
+           (quiver-frame-test-focus quiver-frame-test-a)
+           (quiver-frame-test-next 'restored)))
+        ('restored
+         (let ((pair (quiver-frame-test-pair)))
+           (if (not pair) (quiver-frame-test-retry stage)
+             (quiver-frame-test-assert-a)
+             (quiver-frame-test-assert-requests)
+             (setq quiver-frame-test-sb (cadr pair))
+             (quiver-frame-test-focus quiver-frame-test-a)
+             (quiver-frame-test-next 'scope-selected))))
+        ('scope-selected
+         (if (not (quiver-frame-test-focus-p quiver-frame-test-a))
+             (quiver-frame-test-retry stage)
+           (setq quiver-frame-scope 'selected)
+           (quiver--observe)
+           (quiver-frame-test-next 'scope-one)))
+        ('scope-one
+         (quiver-frame-test-assert-a)
+         (unless (and (= 1 (length quiver--sessions))
+                      (not (quiver--controller-for-window quiver-frame-test-wb)))
+           (error "Selected frame scope did not retire the second owner"))
+         (setq quiver-frame-scope 'visible)
+         (quiver--observe)
+         (quiver-frame-test-next 'scope-both))
+        ('scope-both
+         (let ((pair (quiver-frame-test-pair)))
+           (if (not pair) (quiver-frame-test-retry stage)
+             (quiver-frame-test-assert-a)
+             (quiver-frame-test-assert-requests)
+             (setq quiver-frame-test-sb (cadr pair))
+             (if (eq window-system 'x)
+                 (progn
+                   (setq quiver-frame-test-client
+                         (make-process :name "quiver-frame-external" :buffer nil
+                                       :command '("xmessage" "-title" "Quiver external frame focus"
+                                                  "-geometry" "200x80+1100+30" "External focus")
+                                       :noquery t))
+                   (quiver-frame-test-next 'external))
+               (quiver-frame-test-next 'delete)))))
+        ('external
+         (if-let* ((id (quiver-frame-test-external-id)))
+             (progn
+               (unless (= 0 (call-process "xdotool" nil nil nil "windowactivate" "--sync" id))
+                 (error "Could not focus external client"))
+               (quiver-frame-test-next 'focus-lost))
+           (quiver-frame-test-retry stage)))
+        ('focus-lost
+         (if (or quiver--controllers quiver--sessions)
+             (quiver-frame-test-retry stage)
+           (unless (timerp quiver--focus-watch-timer)
+             (error "Lost shared focus watcher while external client was active"))
+           (quiver-frame-test-focus quiver-frame-test-a)
+           (delete-process quiver-frame-test-client)
+           (setq quiver-frame-test-client nil)
+           (quiver-frame-test-next 'focus-return)))
+        ('focus-return
+         (if-let* ((pair (quiver-frame-test-pair)))
+             (progn
+               (quiver-frame-test-assert-requests)
+               (setq quiver-frame-test-sa (car pair) quiver-frame-test-sb (cadr pair))
+               (quiver-frame-test-next 'delete))
+           (quiver-frame-test-retry stage)))
+        ('delete
+         (quiver-frame-test-focus quiver-frame-test-a)
+         (delete-frame quiver-frame-test-b)
+         (quiver-frame-test-next 'deleted))
+        ('deleted
+         (quiver-frame-test-assert-a)
+         (quiver-frame-test-assert-requests)
+         (unless (and (not (frame-live-p quiver-frame-test-b))
+                      (not (quiver--session-owned-p quiver-frame-test-sb))
+                      (= 1 (length quiver--sessions)) (= 1 (length quiver--controllers)))
+           (error "Frame deletion left stale ownership"))
+         (quiver-frame-test-shot "surviving-frame")
+         (quiver-frame-test-finish))
+        (_ (error "Unknown frame test stage %S" stage)))
+    (error
+     (quiver-frame-test-log "Frame smoke failed at %S: %S" stage err)
+     (ignore-errors (quiver-frame-test-shot "failure"))
+     (ignore-errors (quiver-frame-test-cleanup))
+     (kill-emacs 1))))
+
+(run-at-time .75 nil #'quiver-frame-test-step 'start)
+;;; quiver-frame-smoke.el ends here

@@ -1098,5 +1098,25 @@ def main(emacs, helper, out):
                 editor.wait(timeout=8)
 
 
+def independent_frames(emacs, out):
+    """Run a separate real GUI process after the original native probes."""
+    root = out / "frames"
+    root.mkdir(exist_ok=True)
+    env = dict(os.environ, QUIVER_PROBE_OUTPUT=str(root))
+    with (root / "emacs.log").open("wb") as log:
+        result = subprocess.run(
+            [str(emacs), "-Q", "-L", ".", "-l", "tests/quiver-frame-smoke.el"],
+            env=env, stdout=log, stderr=subprocess.STDOUT,
+            creationflags=subprocess.CREATE_NO_WINDOW, timeout=100,
+        )
+    report = root / "frame-smoke.log"
+    if report.exists():
+        print(report.read_text(encoding="utf-8"), flush=True)
+    assert result.returncode == 0, "Native frame smoke failed"
+    assert (root / "frame-smoke-passed.txt").read_text().strip() == "passed"
+
+
 if __name__ == "__main__":
-    main(*(Path(x).resolve() for x in sys.argv[1:]))
+    emacs, helper, output = (Path(x).resolve() for x in sys.argv[1:])
+    main(emacs, helper, output)
+    independent_frames(emacs, output)
