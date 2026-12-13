@@ -6,6 +6,9 @@
 #define NOMINMAX
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
+// GDI+ headers use COM interfaces and PROPID even for in-memory drawing.
+#include <objidl.h>
+#include <propidl.h>
 #include <gdiplus.h>
 #include <dwmapi.h>
 #include <algorithm>
