@@ -87,9 +87,9 @@ def native_bounds(g):
         dpy.close()
 
 
-def restore_evidence(index):
+def restore_evidence(index, surface_id):
     """Record independent backing/root pixels only on a failed presentation."""
-    g = record("expanded")
+    g = dict(record("expanded"), window=surface_id)
     restored = f"expanded/restored-{index}"
     if changed("expanded/overlay", restored, bounds(g)) <= 80:
         return
@@ -152,21 +152,27 @@ def restore_evidence(index):
 
 if len(sys.argv) > 2:
     if sys.argv[2] == "--restore-evidence":
-        restore_evidence(int(sys.argv[3]))
+        restore_evidence(int(sys.argv[3]), int(sys.argv[4]))
+        sys.exit(0)
+    if sys.argv[2] == "--hidden":
+        from Xlib import X, display, error
+
+        dpy = display.Display()
+        try:
+            window = dpy.create_resource_object("window", int(sys.argv[3]))
+            try:
+                assert window.get_attributes().map_state == X.IsUnmapped, (
+                    "Retired native spanning surface is still mapped")
+            except error.BadWindow:
+                # The compositor helper intentionally destroys on hide;
+                # the uncomposited child may retain an unmapped resource.
+                pass
+        finally:
+            dpy.close()
         sys.exit(0)
     g = record(sys.argv[3])
     if sys.argv[2] == "--bounds":
         native_bounds(g)
-    elif sys.argv[2] == "--hidden":
-        from Xlib import X, display
-
-        dpy = display.Display()
-        try:
-            window = dpy.create_resource_object("window", g["window"])
-            assert window.get_attributes().map_state == X.IsUnmapped, (
-                "Retained native spanning surface is not actually unmapped")
-        finally:
-            dpy.close()
     elif sys.argv[2] == "--hit":
         # Find a real changed cyan stroke pixel in the destination text
         # area, near the arrowhead, rather than clicking transparent space.

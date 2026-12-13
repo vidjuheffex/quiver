@@ -27,7 +27,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <time.h>
 
 #define MAX_CHAIN 32
 #define MAX_DIM 8192
@@ -54,8 +53,6 @@ typedef struct {
     double curves[MAX_CURVES][8];
 } Draw;
 
-typedef struct { int x, y, width, height; } Box;
-
 typedef struct {
     Display *dpy;
     Window parent, root, surface, cm_owner;
@@ -67,9 +64,6 @@ typedef struct {
     Draw draw;
     int xerror;
     bool surface_mapped, binary;
-    int64_t repair_due;
-    Box repair_bounds;
-    Window repair_owner;
 } State;
 
 static State state;
@@ -89,48 +83,7 @@ static bool sync_ok(void)
     return ok;
 }
 
-static int64_t monotonic_ms(void)
-{
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
-    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
-}
-
-static Box union_box(Box a, Box b)
-{
-    if (a.width <= 0 || a.height <= 0) return b;
-    if (b.width <= 0 || b.height <= 0) return a;
-    int x = a.x < b.x ? a.x : b.x;
-    int y = a.y < b.y ? a.y : b.y;
-    int right = a.x+a.width > b.x+b.width ? a.x+a.width : b.x+b.width;
-    int bottom = a.y+a.height > b.y+b.height ? a.y+a.height : b.y+b.height;
-    return (Box){x, y, right-x, bottom-y};
-}
-
-static bool snapshot(Snapshot *out);
-
-/* Only the compositor needs synthetic damage on the underlying scene.
- * The helper's actual drawing, map and configure requests already damage
- * its own window. Never re-damage a Quiver overlay as if it were a client
- * below the overlay. */
-static Window overlay_owner(Window candidate, const XWindowAttributes *attrs)
-{
-    if (!state.group_atom || !attrs->override_redirect ||
-        attrs->class != InputOutput) return None;
-    Atom type = None;
-    int format = 0;
-    unsigned long count = 0, remaining = 0;
-    unsigned char *value = NULL;
-    int result = XGetWindowProperty(state.dpy, candidate, state.group_atom,
-                                    0, 1, False, XA_WINDOW, &type, &format,
-                                    &count, &remaining, &value);
-    Window owner = None;
-    if (result == Success && type == XA_WINDOW && format == 32 &&
-        count == 1 && remaining == 0 && value)
-        owner = *(unsigned long *)value;
-    if (value) XFree(value);
-    return owner;
-}
+typedef struct { int x, y, width, height; } Box;
 
 static Box surface_box(const Snapshot *s)
 {
@@ -153,175 +106,58 @@ static bool intersect(Box a, Box b, XRectangle *out)
     return true;
 }
 
-/* The XRender damage path in Picom/Xvfb can corrupt a window after an
- * ARGB sibling changes geometry or stacking. In a spanning clip, the
- * native GTK scrollbar is itself a mapped InputOutput descendant of
- * Emacs' inner window. Damaging only the root-level WM ancestor misses
- * that drawable. Notify the affected editor subtree and mapped non-Quiver
- * root siblings. In an isolated Picom/XRender experiment, damage on a
- * shaped ARGB overlay could itself blacken the editor's child region;
- * damaging the underlying owner after that restored correct pixels.
- * Therefore never add synthetic damage to an overlay, and notify the
- * actual WM owner last. The overlay's real raster updates supply its
- * damage. Never clear, write, read back, resize or raise foreign drawables.
+/* The XRender damage path in Picom/Xvfb can leave an opaque black
+ * rectangle on a covering window after an ARGB sibling restacks.
+ * A notification on the overlay alone does not repair this.  Notify
+ * mapped root children that intersect its OLD or NEW bounds, in
+ * bottom-to-top order.  Only Damage regions are changed: no foreign
+ * drawable is cleared, read back, written, or resized.  Do this on
+ * actual surface transitions, never on steady-state timer ticks.
  *
- * Limit subtree traversal to the actual editor, and bound it independently
- * of the number of GTK children. This is a transition repair, not a
- * steady-state polling or repaint loop. */
-typedef struct { Window id; XRectangle rs[2]; int count; } Notice;
-#define MAX_EDITOR_DAMAGE_NODES 256
-#define MAX_EDITOR_DAMAGE_DEPTH 8
-
-static Notice damage_notice(Window id, Box bounds, Box before, Box after)
-{
-    Notice notice = {.id=id};
-    if (intersect(before, bounds, &notice.rs[notice.count])) ++notice.count;
-    if (intersect(after, bounds, &notice.rs[notice.count])) ++notice.count;
-    return notice;
-}
-
-static void collect_editor_damage(Window id, Box before, Box after,
-                                  Notice *notices, unsigned int *used,
-                                  unsigned int *budget, unsigned int depth)
-{
-    if (!*budget || depth > MAX_EDITOR_DAMAGE_DEPTH) return;
-    --*budget;
-    XWindowAttributes attrs;
-    int x, y;
-    Window unused;
-    if (!XGetWindowAttributes(state.dpy, id, &attrs) ||
-        attrs.class != InputOutput || attrs.map_state != IsViewable ||
-        !XTranslateCoordinates(state.dpy, id, state.root, 0, 0, &x, &y, &unused))
-        return;
-    Box bounds = {x, y, attrs.width, attrs.height};
-    Notice notice = damage_notice(id, bounds, before, after);
-    if (!notice.count) return;
-
-    Window root, parent, *children = NULL;
-    unsigned int n = 0;
-    if (depth < MAX_EDITOR_DAMAGE_DEPTH &&
-        XQueryTree(state.dpy, id, &root, &parent, &children, &n)) {
-        for (unsigned int i = 0; i < n && *budget; ++i)
-            collect_editor_damage(children[i], before, after, notices,
-                                  used, budget, depth+1);
-    }
-    if (children) XFree(children);
-    notices[(*used)++] = notice;
-}
-
-static void send_damage(Notice *notice)
-{
-    XserverRegion region = XFixesCreateRegion(state.dpy, notice->rs, notice->count);
-    if (region) {
-        XDamageAdd(state.dpy, notice->id, region);
-        XFixesDestroyRegion(state.dpy, region);
-    }
-}
-
-/* A native scrollbar may paint asynchronously after the helper's
- * geometry acknowledgement. Give the compositor one final owner-scene
- * damage notification after the transition events have drained. Coalesce
- * to one bounded repair, only for a clip intersecting native descendants.
- * No recurring polling, repaint retries or foreign drawable writes. */
-static void repair_owner_if_due(void)
-{
-    if (!state.repair_due || monotonic_ms() < state.repair_due) return;
-    Box bounds = state.repair_bounds;
-    Window owner = state.repair_owner;
-    state.repair_due = 0;
-    if (!state.surface_mapped ||
-        XGetSelectionOwner(state.dpy, state.cm_atom) != state.cm_owner)
-        return;
-    Snapshot current;
-    if (!snapshot(&current)) { sync_ok(); return; }
-    const Ancestor *top = &current.chain[current.count-1];
-    if (top->id != owner) return;
-    Notice notice = damage_notice(owner,
-        (Box){top->x, top->y, top->width, top->height}, bounds, (Box){0});
-    if (notice.count) send_damage(&notice);
-    sync_ok();
-}
-
+ * Collect the intersections before issuing the damage requests so
+ * the compositor receives the overlapping regions together. */
 static void damage_transition(Box before, Box after)
 {
     if (!state.cm_owner ||
         XGetSelectionOwner(state.dpy, state.cm_atom) != state.cm_owner)
         return;
-
-    Notice editor[MAX_EDITOR_DAMAGE_NODES];
-    unsigned int editor_used = 0, budget = MAX_EDITOR_DAMAGE_NODES;
-    collect_editor_damage(state.parent, before, after, editor,
-                          &editor_used, &budget, 0);
-
     Window root, parent, *children = NULL;
     unsigned int n = 0;
-    if (!XQueryTree(state.dpy, state.root, &root, &parent, &children, &n)) {
-        sync_ok();
+    if (!XQueryTree(state.dpy, state.root, &root, &parent, &children, &n))
         return;
-    }
+    typedef struct { Window id; XRectangle rs[2]; int count; } Notice;
     Notice *notices = n ? calloc(n, sizeof(*notices)) : NULL;
     unsigned int used = 0;
-    Window owner = state.snapshot.count ? state.snapshot.chain[state.snapshot.count-1].id : None;
-    Notice owner_notice = {0};
-    if (n && !notices) { XFree(children); sync_ok(); return; }
+    if (n && !notices) { XFree(children); return; }
     for (unsigned int i = 0; i < n; ++i) {
         XWindowAttributes attrs;
         if (!XGetWindowAttributes(state.dpy, children[i], &attrs) ||
-            attrs.class != InputOutput || attrs.map_state != IsViewable ||
-            children[i] == state.surface || overlay_owner(children[i], &attrs))
+            attrs.class != InputOutput || attrs.map_state != IsViewable)
             continue;
         Box b = {attrs.x+attrs.border_width, attrs.y+attrs.border_width,
                  attrs.width, attrs.height};
-        Notice notice = damage_notice(children[i], b, before, after);
-        if (notice.id == owner) owner_notice = notice;
-        else if (notice.count) notices[used++] = notice;
+        Notice notice = {.id=children[i]};
+        if (intersect(before, b, &notice.rs[notice.count])) ++notice.count;
+        if (intersect(after, b, &notice.rs[notice.count])) ++notice.count;
+        if (notice.count) notices[used++] = notice;
     }
     if (children) XFree(children);
-    for (unsigned int i = 0; i < editor_used; ++i)
-        send_damage(&editor[i]);
-    for (unsigned int i = 0; i < used; ++i)
-        send_damage(&notices[i]);
-    free(notices);
-    if (owner_notice.count) send_damage(&owner_notice);
-    /* The normal map/resize/draw already supplies real overlay damage.
-       Repair only the underlying owner once more if a native child
-       intersects the transition. Never schedule a hidden surface. */
-    if (state.surface_mapped && editor_used > 1 && owner_notice.count) {
-        Box bounds = union_box(before, after);
-        if (state.repair_due && state.repair_owner == owner)
-            bounds = union_box(state.repair_bounds, bounds);
-        int64_t now = monotonic_ms();
-        if (now) {
-            state.repair_bounds = bounds;
-            state.repair_owner = owner;
-            state.repair_due = now + 75;
+    for (unsigned int i = 0; i < used; ++i) {
+        Notice *notice = &notices[i];
+        XserverRegion region = XFixesCreateRegion(state.dpy, notice->rs, notice->count);
+        if (region) {
+            XDamageAdd(state.dpy, notice->id, region);
+            XFixesDestroyRegion(state.dpy, region);
         }
-    } else {
-        state.repair_due = 0;
     }
-    /* A window can disappear between collection and notification.
+    free(notices);
+    /* A sibling can disappear between the queries and notification.
        Best-effort damage is confined to the helper's X connection. */
     sync_ok();
 }
 
-/* A temporarily invisible drawing retains its native window and empty
- * input shape. Unlike destruction, unmapping does not introduce a
- * different root sibling when the endpoints become visible again. */
-static bool hide_surface(void)
-{
-    state.repair_due = 0;
-    if (!state.surface || !state.surface_mapped) return true;
-    Box old = surface_box(&state.snapshot);
-    XUnmapWindow(state.dpy, state.surface);
-    if (!sync_ok()) return false;
-    state.surface_mapped = false;
-    damage_transition(old, (Box){0});
-    return true;
-}
-
 static void destroy_surface(void)
 {
-    state.repair_due = 0;
     if (!state.surface) return;
     bool mapped = state.surface_mapped;
     Box old = surface_box(&state.snapshot);
@@ -431,8 +267,21 @@ static bool subscribe(const Snapshot *s)
 static bool group_member(Window candidate, Window owner)
 {
     XWindowAttributes attrs;
-    return XGetWindowAttributes(state.dpy, candidate, &attrs) &&
-        overlay_owner(candidate, &attrs) == owner;
+    if (!XGetWindowAttributes(state.dpy, candidate, &attrs) ||
+        !attrs.override_redirect || attrs.class != InputOutput)
+        return false;
+    Atom type = None;
+    int format = 0;
+    unsigned long count = 0, remaining = 0;
+    unsigned char *value = NULL;
+    int result = XGetWindowProperty(state.dpy, candidate, state.group_atom,
+                                    0, 1, False, XA_WINDOW, &type, &format,
+                                    &count, &remaining, &value);
+    bool ok = result == Success && type == XA_WINDOW && format == 32 &&
+        count == 1 && remaining == 0 && value &&
+        *(unsigned long *)value == owner;
+    if (value) XFree(value);
+    return ok;
 }
 
 static bool adjacent(Window owner)
@@ -483,13 +332,6 @@ static bool valid_snapshot(Snapshot *s)
 static bool track(void)
 {
     if (!state.surface) return true;
-    if (!state.surface_mapped) {
-        /* A hidden surface does not need an active clip or a viewable
-           frame. Retire if its actual owner has disappeared. */
-        XWindowAttributes attrs;
-        bool exists = XGetWindowAttributes(state.dpy, state.parent, &attrs);
-        return sync_ok() && exists;
-    }
     if (XGetSelectionOwner(state.dpy, state.cm_atom) != state.cm_owner) {
         fprintf(stderr, "Quiver ARGB helper: compositor changed\n");
         return false;
@@ -646,18 +488,15 @@ static bool draw_surface(const Draw *d)
        Keep the existing surface and empty input shape for a live update.
        Change its background before resizing, clear only our own drawable,
        and notify damage over the old and new bounds after the update.
-       Hide unmaps the surface without discarding its identity.
-       Explicit retirement and connection loss still destroy it. */
-    if (state.surface) {
-        bool was_mapped = state.surface_mapped;
-        Box previous = surface_box(&state.snapshot);
-        Box old = was_mapped ? previous : (Box){0};
+       Hiding, retiring and connection loss still destroy the surface. */
+    if (state.surface && state.surface_mapped) {
+        Box old = surface_box(&state.snapshot);
         Window owner = s.chain[s.count-1].id;
         XSetWindowBackgroundPixmap(state.dpy, state.surface, pixmap);
         XFreePixmap(state.dpy, pixmap);
-        if (s.chain[0].x+d->x != previous.x ||
-            s.chain[0].y+d->y != previous.y ||
-            d->width != previous.width || d->height != previous.height)
+        if (s.chain[0].x+d->x != old.x ||
+            s.chain[0].y+d->y != old.y ||
+            d->width != old.width || d->height != old.height)
             XMoveResizeWindow(state.dpy, state.surface,
                               s.chain[0].x+d->x, s.chain[0].y+d->y,
                               d->width, d->height);
@@ -670,14 +509,6 @@ static bool draw_surface(const Draw *d)
         state.draw=*d;
         state.snapshot=s;
         if (!restack(&s,false)) return false;
-        if (!was_mapped) {
-            XMapWindow(state.dpy, state.surface);
-            if (!sync_ok()) return false;
-            state.surface_mapped = true;
-            /* Mapping need not change stacking. Avoid forcing another
-               ConfigureWindow across an already-correct sibling group. */
-            if (!restack(&s,false)) return false;
-        }
         damage_transition(old, surface_box(&s));
         printf("drawn %lu %lu %d %d\n",d->serial,state.surface,s.chain[0].x,s.chain[0].y);
         fflush(stdout);
@@ -697,6 +528,7 @@ static bool draw_surface(const Draw *d)
     XStoreName(state.dpy,state.surface,
                state.binary ? "Quiver binary overlay" : "Quiver ARGB overlay");
     Window group_owner = s.chain[s.count-1].id;
+    state.group_atom = XInternAtom(state.dpy, "_QUIVER_X11_OVERLAY_OWNER", False);
     XChangeProperty(state.dpy, state.surface, state.group_atom, XA_WINDOW, 32,
                     PropModeReplace, (unsigned char *)&group_owner, 1);
     XShapeCombineRectangles(state.dpy,state.surface,ShapeInput,0,0,NULL,0,
@@ -709,10 +541,8 @@ static bool draw_surface(const Draw *d)
        windows.  The event loop corrects actual WM restacks independently. */
     if (!restack(&s,true)) return false;
     XMapWindow(state.dpy,state.surface);
-    if (!sync_ok()) return false;
     state.surface_mapped = true;
-    if (!restack(&s,false)) return false;
-    damage_transition((Box){0}, surface_box(&s));
+    if (!restack(&s,true)) return false;
     printf("drawn %lu %lu %d %d\n",d->serial,state.surface,s.chain[0].x,s.chain[0].y);
     fflush(stdout);
     return true;
@@ -743,7 +573,7 @@ static bool command(char *line)
     if (!parse_uint(&p,UINT_MAX,&seq)) return false;
     if (*line=='H') {
         if (*p) return false;
-        if (!hide_surface()) return false;
+        destroy_surface();
         printf("hidden %lu\n",seq); fflush(stdout);
         return true;
     }
@@ -767,7 +597,7 @@ static bool command(char *line)
                 fabs(d.curves[i][j])>4*MAX_DIM) return false;
     if (*p) return false;
     if (!n || d.style[3]==0) {
-        if (!hide_surface()) return false;
+        destroy_surface();
         printf("hidden %lu\n",seq); fflush(stdout);
         return true;
     }
@@ -806,7 +636,6 @@ int main(int argc, char **argv)
     char atom[64];
     snprintf(atom,sizeof(atom),"_NET_WM_CM_S%d",state.screen);
     state.cm_atom=XInternAtom(state.dpy,atom,False);
-    state.group_atom=XInternAtom(state.dpy,"_QUIVER_X11_OVERLAY_OWNER",False);
     state.cm_owner=XGetSelectionOwner(state.dpy,state.cm_atom);
     if (!state.cm_owner || !init_visual()) goto done;
     XFixesSelectSelectionInput(state.dpy,state.root,state.cm_atom,
@@ -825,16 +654,9 @@ int main(int argc, char **argv)
             XEvent ev; XNextEvent(state.dpy,&ev); events=true;
         }
         if (events && !track()) break;
-        repair_owner_if_due();
         struct pollfd fds[]={{STDIN_FILENO,POLLIN,0},
                               {ConnectionNumber(state.dpy),POLLIN,0}};
-        int timeout=events?0:250;
-        if (state.repair_due) {
-            int64_t remaining=state.repair_due-monotonic_ms();
-            if (remaining<0) remaining=0;
-            if (remaining<timeout) timeout=(int)remaining;
-        }
-        int r=poll(fds,2,timeout);
+        int r=poll(fds,2,events?0:250);
         if (r<0) { if(errno==EINTR) continue; break; }
         if (fds[0].revents&(POLLERR|POLLHUP|POLLNVAL)) { result=0; break; }
         if (fds[1].revents&(POLLERR|POLLHUP|POLLNVAL)) break;
@@ -858,7 +680,6 @@ int main(int argc, char **argv)
            normal changes are driven by X11 events, not an editor timer. */
         if (!track()) break;
         if (XGetSelectionOwner(state.dpy,state.cm_atom)!=state.cm_owner) break;
-        repair_owner_if_due();
     }
 done:
     destroy_surface();
