@@ -287,8 +287,11 @@ Emacs frame does not retire the other frame's point-based annotations.
 Combined activation uses point in background frames; hover-only mode
 still follows just the focused selected window. One shared focus
 watcher observes frame visibility and effective application focus.
-On genuine application focus loss the group's automatic annotations
-retire; returning to the application reuses still-valid cached bindings.
+Asynchronous focus-out/focus-in handoffs retain existing owners while
+focus loss is being confirmed; a persistent loss retires the group's
+automatic annotations. Known external X11 focus is handled immediately,
+and Windows workers independently hide on external foreground focus.
+Returning to the application reuses still-valid cached bindings.
 
 Only ordinary visible graphical top-level frames on the selected
 graphical terminal participate. Child, minibuffer-only, hidden and

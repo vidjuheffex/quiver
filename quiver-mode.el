@@ -955,7 +955,8 @@ frames and minibuffer state, rather than one timer per frame."
                   group))
         (list :scope 'visible :selection (selected-window)
               :windows quiver-window-scope
-              :admitted (quiver--compute-admitted-frames group)
+              :admitted (quiver--compute-admitted-frames group t)
+              :confirming (and (quiver--frame-focus-confirming-p) t)
               :frames (mapcar (lambda (frame)
                                 (list frame (frame-visible-p frame)
                                       (frame-selected-window frame)))
@@ -972,7 +973,8 @@ frames and minibuffer state, rather than one timer per frame."
   "Stop the shared focus watch and forget the last observed state."
   (when (timerp quiver--focus-watch-timer)
     (cancel-timer quiver--focus-watch-timer))
-  (setq quiver--focus-watch-timer nil quiver--focus-watch-state nil))
+  (setq quiver--focus-watch-timer nil quiver--focus-watch-state nil
+        quiver--frame-focus-admission nil))
 
 (defun quiver--focus-watch-tick ()
   "Reconcile frame activity only when it differs from the last observation.
@@ -1004,7 +1006,7 @@ transitions, including focus return after the last controller retired."
   (quiver--sync-focus-watch)
   (quiver--hover-sync)
   (let ((queries
-         (let ((quiver--frame-admission (quiver--compute-admitted-frames)))
+         (let ((quiver--frame-admission (quiver--compute-admitted-frames nil t)))
            (delq nil
                  (mapcar (lambda (window)
                            (when-let* ((query (quiver--snapshot window)))
@@ -1024,8 +1026,9 @@ transitions, including focus return after the last controller retired."
           (quiver--reconcile-native state)
         ;; Cancellation may have invoked a provider callback or changed
         ;; window state.  Revalidate before installing a replacement.
-        (when-let* ((query (quiver--snapshot (car entry))))
-          (quiver--start-controller query))))))
+        (unless (quiver--frame-focus-confirming-p)
+          (when-let* ((query (quiver--snapshot (car entry))))
+            (quiver--start-controller query)))))))
 
 (defun quiver--schedule-observe (&rest _)
   "Observe window and scroll changes outside redisplay hooks."

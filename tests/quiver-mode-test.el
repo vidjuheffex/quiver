@@ -15,6 +15,7 @@
              (quiver-activation 'point)
              (quiver-frame-scope 'selected)
              (quiver--frame-admission :uncached)
+             (quiver--frame-focus-admission nil)
              (quiver-window-scope 'selected)
              (quiver-connection-scope 'window)
              (quiver--hover-timer nil)
@@ -1773,10 +1774,18 @@
                  (setf (quiver--session-last-geometry session)
                        '(:curves ([1.0 1.0 2.0 2.0 3.0 3.0 4.0 4.0])))
                  (quiver--notify-render-status session nil))
-               ;; Focus handoff is not a new provider request, nor a
-               ;; change of owner for identical bindings in two frames.
-               (setq selection b focus b)
+               ;; Deliver focus-out before focus-in, as real graphical
+               ;; terminals do. Preserve both existing owners through
+               ;; the uncorroborated intermediate state.
+               (setq selection b focus nil)
                (quiver--focus-watch-tick)
+               (should (quiver--frame-focus-confirming-p))
+               (should (eq sa (quiver--session-for-window first)))
+               (should (eq sb (quiver--session-for-window second)))
+               (should (= requests quiver--requests))
+               (setq focus b)
+               (quiver--focus-watch-tick)
+               (should-not (quiver--frame-focus-confirming-p))
                (should (eq ca (quiver--controller-for-window first)))
                (should (eq cb (quiver--controller-for-window second)))
                (should (eq sa (quiver--session-for-window first)))
@@ -1821,6 +1830,12 @@
                  (should (eq peer (quiver--session-for-window second))))
                (setq focus nil)
                (quiver--focus-watch-tick)
+               (should (quiver--frame-focus-confirming-p))
+               (should (= (length quiver--sessions) 2))
+               ;; Simulate the shared watch's next sample after the
+               ;; confirmation deadline, without sleeping in ERT.
+               (setf (nth 2 quiver--frame-focus-admission) 0)
+               (quiver--focus-watch-tick)
                (should-not quiver--sessions)
                (should-not quiver--controllers)
                (should (eq timer quiver--focus-watch-timer))
@@ -1862,3 +1877,42 @@
        (let ((quiver-activation 'hover))
          (should-not (quiver--input-target first))
          (should-not (quiver--input-target second)))))))
+
+(ert-deftest quiver-win32-frame-presentation-corroborates-focus-handoff ()
+  (quiver-test--with-buffer
+   (let* ((frame (selected-frame))
+          (window (selected-window))
+          (info '(:bound t :protocol 2 :application-focus t
+                  :status drawn :mapped t))
+          (renderer (quiver--renderer-create :name 'w32 :inspect (lambda () info)))
+          (session (quiver--session-create :window window :automatic t
+                                           :renderer renderer))
+          (quiver--sessions (list (cons window session))))
+     (cl-letf (((symbol-function 'window-system) (lambda (&optional _) 'w32))
+               ((symbol-function 'frame-visible-p) (lambda (&optional _) t))
+               ((symbol-function 'frame-focus-state) (lambda (&optional _) nil)))
+       (should (eq (quiver--frame-group-focus (list frame)) 'active))
+       (setq info (plist-put info :mapped nil))
+       (should (eq (quiver--frame-group-focus (list frame)) 'uncertain))
+       (setq info (plist-put info :mapped t))
+       (setq info (plist-put info :failure "lost worker"))
+       (should (eq (quiver--frame-group-focus (list frame)) 'uncertain))
+       (setq info (plist-put info :failure nil))
+       (setq info (plist-put info :application-focus nil))
+       (should (eq (quiver--frame-group-focus (list frame)) 'uncertain))))))
+
+(ert-deftest quiver-frame-focus-confirmation-never-admits-new-or-excluded-owners ()
+  (let ((quiver-frame-scope 'visible)
+        (quiver--frame-focus-admission nil))
+    (cl-letf (((symbol-function 'quiver--multi-frame-p) (lambda () t))
+              ((symbol-function 'frame-terminal) (lambda (_) 'terminal))
+              ((symbol-function 'window-system) (lambda (_) 'pgtk)))
+      (should (equal (quiver--settle-frame-focus '(a b) '(a b) 'active)
+                     '(a b)))
+      (should (equal (quiver--settle-frame-focus '(a b c) '(b c) 'uncertain)
+                     '(b)))
+      (should (quiver--frame-focus-confirming-p))
+      ;; A definite external witness has no confirmation grace.
+      (should-not (quiver--settle-frame-focus '(a b c) '(a b c) 'external))
+      (should-not quiver--frame-focus-admission)
+      (should-not (quiver--settle-frame-focus '(a b c) '(a b c) 'uncertain)))))
