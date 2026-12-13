@@ -501,6 +501,16 @@
           (should (= cleared 1)))
       (delete-directory directory t))))
 
+(ert-deftest quiver-x11-compositor-replies-preserve-binary-mode ()
+  (let ((binary (quiver-alpha--worker-create :mode 'binary :serial 1 :status 'pending))
+        (alpha (quiver-alpha--worker-create :mode 'alpha :serial 1 :status 'pending)))
+    (quiver-alpha--accept-line binary "drawn 1 11 10 20")
+    (quiver-alpha--accept-line alpha "drawn 1 22 10 20")
+    (should (eq (plist-get (quiver-alpha--worker-info binary) :opacity-mode) 'binary))
+    (should (eq (plist-get (quiver-alpha--worker-info alpha) :opacity-mode) 'alpha))
+    (should (eq (plist-get (quiver-alpha--worker-info binary) :placement) 'sibling))
+    (should (eq (plist-get (quiver-alpha--worker-info alpha) :placement) 'sibling))))
+
 (ert-deftest quiver-alpha-workers-isolate-acknowledgements-and-fallback ()
   (let* ((p (make-pipe-process :name "quiver-alpha-a" :noquery t))
          (q (make-pipe-process :name "quiver-alpha-b" :noquery t))

@@ -129,7 +129,10 @@
                 (curves (plist-get geometry :curves)))
            (unless (and (plist-get info :mapped)
                         (eq (plist-get info :opacity-mode) quiver-test-x11-expect)
-                        (or (eq quiver-test-x11-expect 'alpha)
+                        (eq (plist-get info :placement)
+                            (if (equal (getenv "QUIVER_COMPOSITOR") "1")
+                                'sibling 'child))
+                        (or (eq (plist-get info :placement) 'sibling)
                             (> (plist-get info :rectangles) 0))
                         (= (plist-get info :input-rectangles) 0)
                         (= (length curves) 1))
@@ -152,8 +155,8 @@
                             :clip clip :curve (car curves)
                             :style (quiver--style quiver-test-x11-parent))))))
          (quiver-test-x11-shot "overlay")
-         (when (eq quiver-test-x11-expect 'alpha)
-           ;; Synchronous external test: the helper must track actual
+         (when (eq (plist-get (quiver-test-x11-inspect) :placement) 'sibling)
+           ;; Synchronous external test: either compositor mode must track actual
            ;; Emacs WM movement/restacks even without new Lisp paint calls.
            (quiver-test-x11-log "%s"
              (quiver-test-x11-run "python3" "tests/quiver-x11-alpha-lifecycle.py"

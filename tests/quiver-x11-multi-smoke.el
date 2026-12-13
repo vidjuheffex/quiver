@@ -44,6 +44,9 @@
   (let ((info (quiver-multi-native entry)))
     (when (and (plist-get info :mapped)
                (eq (plist-get info :opacity-mode) mode)
+               (eq (plist-get info :placement)
+                   (if (equal (getenv "QUIVER_COMPOSITOR") "1")
+                       'sibling 'child))
                (= 0 (or (plist-get info :input-rectangles) -1))
                (> (or (plist-get info :window) 0) 0))
       info)))
@@ -130,7 +133,8 @@
           :curve (car curves)
           :style (with-current-buffer (quiver-multi-entry-buffer entry)
                    (quiver--style quiver-multi-frame))
-          :mode (symbol-name quiver-multi-expected))))
+          :mode (symbol-name quiver-multi-expected)
+          :placement (symbol-name (plist-get info :placement)))))
 
 (defun quiver-multi-step (stage)
   (condition-case err
@@ -197,21 +201,6 @@
         ('clicked-b
          (quiver-multi-check-click (cadr quiver-multi-entries))
          (mapc #'quiver-multi-same-owner quiver-multi-entries)
-         ;; A click redisplays the actual ARGB parent even when both
-         ;; geometries are unchanged. Verify that cached updates notified
-         ;; damage; the original-overlay pixel comparisons remain decisive.
-         (when (and (eq quiver-multi-expected 'binary)
-                    (equal (getenv "QUIVER_COMPOSITOR") "1"))
-           (dolist (entry quiver-multi-entries)
-             (let ((original (quiver-multi-entry-original entry))
-                   (now (quiver-multi-native entry)))
-               (when (plist-get now :damage-repaint)
-                 (unless (> (plist-get now :repaint-count)
-                            (plist-get original :repaint-count))
-                   (error "Cached redraw did not notify ARGB parent damage"))
-                 (quiver-multi-log "Cached ARGB-parent damage: %d -> %d"
-                                   (plist-get original :repaint-count)
-                                   (plist-get now :repaint-count))))))
          (quiver-multi-log "X11 simultaneous physical clicks passed")
          (quiver-multi-run "xdotool" "mousemove" "10" "10")
          (quiver-multi-shot "before-change")
@@ -251,8 +240,16 @@
         ('fallback
          (quiver-multi-await
           (lambda () (quiver-multi-drawn (car quiver-multi-entries) 'binary))
-          "one terminated alpha worker falls back to its own child")
+          "one terminated alpha worker falls back to a binary sibling")
          (quiver-multi-same-owner (cadr quiver-multi-entries))
+         (let* ((a (car quiver-multi-entries))
+                (info (quiver-multi-native a))
+                (original (quiver-multi-entry-original a)))
+           (unless (and (integerp (plist-get info :worker))
+                        (> (plist-get info :worker) 0)
+                        (not (equal (plist-get info :worker)
+                                    (plist-get original :worker))))
+             (error "Binary fallback did not own a new compositor worker: %S" info)))
          (quiver-multi-shot "fallback")
          (quiver-multi-log "X11 alpha worker loss isolated to first split")
          (run-at-time .1 nil #'quiver-multi-step 'clear-first))

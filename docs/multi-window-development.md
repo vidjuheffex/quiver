@@ -88,3 +88,10 @@ lab exercises binary, composited binary, alpha, and compositor-free alpha
 fallback with two independent splits. The native module must be rebuilt and
 Emacs restarted after updating from the old singleton ABI. Public automatic
 activation still targets only the selected window.
+
+The binary X11/Picom split test exposed a parent-composition defect that
+conditional stacking and explicit parent damage did not reliably repair.
+The composited path now shares the root-sibling helper in either binary
+or alpha mode. The solid mode preserves the existing binary coverage
+threshold, and a shaped child remains available without the helper or
+compositor. This changes native placement, not the user's stroke mode.

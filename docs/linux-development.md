@@ -1,7 +1,7 @@
 # Linux graphical development
 
-The Linux X11 backend uses Cairo to rasterize Quiver's shared Bézier paths
-into a shaped native child window. The window belongs to the actual inner
+The Linux X11 backend uses Cairo to rasterize Quiver's shared Bézier paths.
+The noncomposited binary path draws into a shaped native child window. The window belongs to the actual inner
 Emacs X window, so it moves and stacks with its parent. A separate XCB
 connection uses checked requests, without installing a process-global Xlib
 error handler. X Shape 1.1 gives the window an empty input region.
@@ -203,11 +203,30 @@ two shaped cyan children reproduced the failure with a parent XRender fill:
 XGetImage of the children still returned cyan while the composited screen
 was black. A full XDamageAdd on the parent alone restored both strokes;
 changing child depth or explicitly redirecting the children did not prevent
-the corruption. Cached binary redraws now notify ARGB parent damage even
-when the geometry and stacking are unchanged. Explicit clear destroys the
-child before notifying damage. Cached shapes and input regions are retained;
-no parent pixels are written and no idle repaint timer is introduced.
-The real Emacs regression test still checks the original valid stroke pixels
-through selection, style updates and targeted cleanup, and now also checks
-that cached redraws sent the expected damage notifications. Full CI is
-required to validate the production fix.
+the corruption. The third CI run confirmed cached damage requests were sent but still
+observed black strokes after editor redisplay. The conditional-stacking
+and destruction-order changes remain, but repeated damage on cached
+redraws is not a reliable fix and has been removed.
+
+### Composited binary siblings
+
+Rather than keep trying to repair a parent's flattened composition,
+both stroke modes use the existing independent root-sibling helper
+when a compositor is active and the executable is available. Binary
+mode rasterizes full coverage and thresholds it at 96, matching the
+shaped child: pixels are either fully transparent or fully opaque
+in the selected RGB color. Nonzero opacity remains solid in binary
+mode. The native module queries the compositor selection on the actual
+parent screen. If an alpha worker fails while the compositor remains,
+one binary sibling is attempted before falling back to the child.
+Without the helper or compositor, the existing shaped child still
+works, subject to the known composited-child repaint limitation.
+
+A local Xvfb/Picom 12.5 reproduction with two root-level binary ARGB
+siblings passed repeated parent XRender fills, a change in one stroke,
+and targeted destruction with pixel-identical sibling captures.
+This is an isolated native experiment, not a full Emacs test. The CI
+tests require root parentage, correct stacking, and unchanged original
+stroke pixels through the same split-selection regression, for both
+compositor modes. The single-window lifecycle test also exercises
+both types of compositor sibling. CI must validate the new integration.

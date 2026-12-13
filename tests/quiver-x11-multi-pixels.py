@@ -14,6 +14,7 @@ assert len(geometries) == 2
 assert geometries[0]["parent"] == geometries[1]["parent"]
 assert geometries[0]["window"] != geometries[1]["window"]
 assert geometries[0]["mode"] == geometries[1]["mode"]
+assert geometries[0]["placement"] == geometries[1]["placement"]
 
 
 def bounds(g):
@@ -41,9 +42,9 @@ if len(sys.argv) > 2 and sys.argv[2] == "--stack":
             p = root.translate_coords(window, 0, 0)
             size = window.get_geometry()
             assert (p.x, p.y, p.x+size.width, p.y+size.height) == bounds(g)
-            expected_parent = root.id if g["mode"] == "alpha" else parent.id
+            expected_parent = root.id if g["placement"] == "sibling" else parent.id
             assert window.query_tree().parent.id == expected_parent
-        if geometries[0]["mode"] == "alpha":
+        if geometries[0]["placement"] == "sibling":
             top = parent
             while top.query_tree().parent.id != root.id:
                 top = top.query_tree().parent
@@ -60,7 +61,7 @@ if len(sys.argv) > 2 and sys.argv[2] == "--stack":
             assert set(order) == ids, f"Noncontiguous overlay group: {order}"
             for _ in range(15):
                 time.sleep(.05)
-                assert group() == order, "Alpha siblings repeatedly restacked"
+                assert group() == order, "Compositor siblings repeatedly restacked"
         print("X11 split native bounds, parentage and stable stacking passed")
     finally:
         dpy.close()
