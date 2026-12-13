@@ -292,8 +292,8 @@ retire; returning to the application reuses still-valid cached bindings.
 
 Only ordinary visible graphical top-level frames on the selected
 graphical terminal participate. Child, minibuffer-only, hidden and
-iconified frames do not own automatic drawings. Separate displays and
-text terminals are not pooled. A minibuffer suspends its originating
+iconified frames do not own automatic drawings. Separate graphical terminals and text terminals are not pooled, even
+if multiple displays are connected to one Emacs process. A minibuffer suspends its originating
 frame and its host, not unrelated frames. Unsupported renderers retain
 local highlight fallback. Manual drawing still has global priority.
 Arrows may connect windows within one frame, never two OS windows.
@@ -315,8 +315,9 @@ a visible occurrence in another view or another compatible source file.
 The definition may itself be visible only in another split. Prefer placements in the
 activation window, preserve local routes, and reuse the remaining arrow
 budget for spanning paths. When visible-window activation produces
-multiple results for the same qualified definition and connection, the
-selected-first controller owns the native drawing; other controllers
+multiple results for the same qualified definition and connection within
+one frame, that frame's selected-first controller owns the native drawing;
+other controllers
 retain local occurrence highlights. Scrolling, resizing and showing
 another already captured document reconcile geometry without new
 provider requests. Native failure or absence of a drawable connection
@@ -496,7 +497,7 @@ a desktop maintainer check. The ERT suite includes real Lisp scope tests
 (skipped without elisp-scope), plus a real lsp-mode stdio integration test.
 See GitHub Actions for the current automated test and build results.
 
-- Automatic annotations default to the selected frame and window, with independent opt-in visible-frame and visible-window scopes. Opt-in frame connection scope can span compatible open documents; no cross-frame arrows. Automatic annotations clear on known graphical focus loss or minibuffer activation. Manual drawings stay pinned to their target window until cleared or that window stops displaying its buffer.
+- Automatic annotations default to the selected frame and window, with independent opt-in visible-frame and visible-window scopes. Opt-in frame connection scope can span compatible open documents; no cross-frame arrows. Automatic annotations clear on known graphical application focus loss or when their frame is suspended by minibuffer activation. Manual drawings stay pinned to their target window until cleared or that window stops displaying its buffer.
 - Visible, single-row endpoints and adaptive Bézier routing. Opt-in obstacle-aware routing samples displayed text and other routes within a bounded budget; avoidance is not guaranteed.
 - On macOS, each drawing owns its own clipped CoreAnimation layer tree and weak view reference. Initial binding uses temporary frame-title matching. X11 binds by the inner window ID.
 - Eglot's existing highlighting is unchanged, so it can issue redundant document-highlight requests. Emacs 30's Eglot piggybacks highlighting on hover, while 31 has a separate ElDoc function. Neither inspected version offers a shared snapshot-identified result; Quiver deliberately avoids intercepting those private request paths.

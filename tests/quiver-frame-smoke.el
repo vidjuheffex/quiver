@@ -15,6 +15,7 @@
 (defvar quiver-frame-test-ra nil)
 (defvar quiver-frame-test-rb nil)
 (defvar quiver-frame-test-focus-timer nil)
+(defvar quiver-frame-test-scope-survivor nil)
 (defvar quiver-frame-test-deadline nil)
 (defvar quiver-frame-test-output (getenv "QUIVER_PROBE_OUTPUT"))
 (defvar quiver-frame-test-client nil)
@@ -151,11 +152,12 @@
       (car (split-string (buffer-string) "\n" t)))))
 
 (defun quiver-frame-test-cleanup ()
-  (when (process-live-p quiver-frame-test-client)
+  (when (and quiver-frame-test-client
+             (process-live-p quiver-frame-test-client))
     (delete-process quiver-frame-test-client))
   (dolist (spec (list quiver-frame-test-shared quiver-frame-test-other))
     (when spec (quiver-visible-test-disable (car spec))))
-  (when (frame-live-p quiver-frame-test-b)
+  (when (and quiver-frame-test-b (frame-live-p quiver-frame-test-b))
     (delete-frame quiver-frame-test-b))
   (setq quiver-frame-scope 'selected quiver-connection-scope 'window
         quiver-window-scope 'selected)
@@ -181,6 +183,9 @@
          (when quiver-frame-test-output (make-directory quiver-frame-test-output t))
          (setq quiver-frame-scope 'visible quiver-connection-scope 'frame
                quiver-window-scope 'selected quiver-activation 'point
+               quiver-routing 'adaptive
+               quiver-x11-rendering
+               (if (equal (getenv "QUIVER_MULTI_RENDERER") "alpha") 'alpha 'binary)
                quiver-frame-test-a (selected-frame))
          (delete-other-windows)
          (let ((parameters '((menu-bar-lines . 0) (tool-bar-lines . 0)
@@ -311,25 +316,41 @@
              (quiver-frame-test-focus quiver-frame-test-a)
              (quiver-frame-test-next 'scope-selected))))
         ('scope-selected
-         (if (not (quiver-frame-test-focus-p quiver-frame-test-a))
-             (quiver-frame-test-retry stage)
-           (setq quiver-frame-scope 'selected)
-           (quiver--observe)
-           (quiver-frame-test-next 'scope-one)))
+         ;; Wayland may leave focus on the newly mapped frame. Switch
+         ;; policy in the frame actually admitted by the default policy,
+         ;; rather than asserting that the compositor granted our request.
+         (let ((focused (if (eq window-system 'pgtk)
+                            (cl-find-if #'quiver--frame-active-p
+                                        (list quiver-frame-test-a quiver-frame-test-b))
+                          (and (quiver-frame-test-focus-p quiver-frame-test-a)
+                               quiver-frame-test-a))))
+           (if (not focused) (quiver-frame-test-retry stage)
+             (select-frame focused)
+             (setq quiver-frame-test-scope-survivor
+                   (quiver-frame-test-ready (frame-selected-window focused)))
+             (unless quiver-frame-test-scope-survivor
+               (error "Focused frame had no acknowledged drawing"))
+             (setq quiver-frame-scope 'selected)
+             (quiver--observe)
+             (quiver-frame-test-next 'scope-one))))
         ('scope-one
-         (quiver-frame-test-assert-a)
          (unless (and (= 1 (length quiver--sessions))
-                      (not (quiver--controller-for-window quiver-frame-test-wb)))
-           (error "Selected frame scope did not retire the second owner"))
+                      (= 1 (length quiver--controllers))
+                      (eq quiver-frame-test-scope-survivor
+                          (quiver-frame-test-ready
+                           (quiver--session-window quiver-frame-test-scope-survivor))))
+           (error "Selected frame scope did not preserve just the focused owner"))
          (setq quiver-frame-scope 'visible)
          (quiver--observe)
          (quiver-frame-test-next 'scope-both))
         ('scope-both
          (let ((pair (quiver-frame-test-pair)))
            (if (not pair) (quiver-frame-test-retry stage)
-             (quiver-frame-test-assert-a)
+             (unless (memq quiver-frame-test-scope-survivor pair)
+               (error "Restoring frame scope replaced the surviving owner"))
              (quiver-frame-test-assert-requests)
-             (setq quiver-frame-test-sb (cadr pair))
+             (setq quiver-frame-test-sa (car pair)
+                   quiver-frame-test-sb (cadr pair))
              (if (eq window-system 'x)
                  (progn
                    (setq quiver-frame-test-client
