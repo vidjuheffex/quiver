@@ -101,8 +101,10 @@ def capture(out, helper, label, record):
     subprocess.run(["/usr/sbin/screencapture", "-x", "-o", "-l",
                     str(window["id"]), str(png)], check=True, timeout=15)
     with Image.open(png) as image:
-        mask, _, sx, sy = check_pixels(image, record, window["bounds"])
-        mask.save(prefix.with_suffix(".mask.png"))
+        # Save the detected stroke pixels before asserting, including
+        # when the visual test fails.
+        stroke_mask(image).save(prefix.with_suffix(".mask.png"))
+        _, _, sx, sy = check_pixels(image, record, window["bounds"])
     print(f"{label}: captured {sx:.2f}x/{sy:.2f}x, "
           f"{len(record['drawings'])} drawings verified", flush=True)
 

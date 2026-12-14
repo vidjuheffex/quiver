@@ -9,14 +9,23 @@ def main():
     emacs, out = sys.argv[1:]
     out = Path(out)
     root = Path(__file__).resolve().parents[2]
-    with (out / "emacs.log").open("w") as log:
-        subprocess.run(
-            [emacs, "-Q", "-L", str(root), "-l",
-             str(root / "tests/quiver-ns-ci.el")],
-            cwd=root, stdout=log, stderr=subprocess.STDOUT, check=True,
-            timeout=240, env=os.environ.copy(),
-        )
-    for marker in ("ns-pixels-passed.txt", "frame-smoke-passed.txt"):
+    markers = ("ns-pixels-passed.txt", "frame-smoke-passed.txt")
+    for marker in markers:
+        (out / marker).unlink(missing_ok=True)
+    log_path = out / "emacs.log"
+    try:
+        with log_path.open("w") as log:
+            subprocess.run(
+                [emacs, "-Q", "-L", str(root), "-l",
+                 str(root / "tests/quiver-ns-ci.el")],
+                cwd=root, stdout=log, stderr=subprocess.STDOUT, check=True,
+                timeout=240, env=os.environ.copy(),
+            )
+    finally:
+        # Make the failing stage visible directly in Actions, not only in
+        # the downloaded artifact. Preserve the full log on disk as well.
+        print(log_path.read_text(errors="replace"), flush=True)
+    for marker in markers:
         if not (out / marker).is_file():
             raise RuntimeError(f"Graphical Emacs exited without {marker}")
     subprocess.run([sys.executable, str(root / "dev/macos/pixels.py"),

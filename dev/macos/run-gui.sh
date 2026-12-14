@@ -27,13 +27,15 @@ if [[ -z "$header" ]]; then
     header="$EMACS_INCLUDE/emacs-module.h"
 fi
 make all EMACS="$emacs" EMACS_INCLUDE="$(dirname "$header")"
-python3 -m venv "$out/venv"
-"$out/venv/bin/python" -m pip install --disable-pip-version-check 'Pillow==12.0.0'
-xcrun swiftc dev/macos/window-list.swift -o "$out/window-list"
+# Dependencies are not evidence: keep them out of the artifact even on
+# failure, and clean up on either exit path.
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/quiver-ns.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+python3 -m venv "$scratch/venv"
+"$scratch/venv/bin/python" -m pip install --disable-pip-version-check 'Pillow==12.0.0'
+xcrun swiftc dev/macos/window-list.swift -o "$scratch/window-list"
 export QUIVER_PROBE_OUTPUT="$out"
-export QUIVER_NS_PYTHON="$out/venv/bin/python"
-export QUIVER_NS_WINDOW_LIST="$out/window-list"
+export QUIVER_NS_PYTHON="$scratch/venv/bin/python"
+export QUIVER_NS_WINDOW_LIST="$scratch/window-list"
 "$QUIVER_NS_PYTHON" -m unittest discover -s dev/macos -p 'test_*.py'
 "$QUIVER_NS_PYTHON" dev/macos/run-probe.py "$emacs" "$out"
-# Keep the evidence directory small; the toolchain is not evidence.
-rm -rf "$out/venv" "$out/window-list"

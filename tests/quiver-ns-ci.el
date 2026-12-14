@@ -99,10 +99,18 @@
             (cursor-type . nil) (vertical-scroll-bars . nil)
             (horizontal-scroll-bars . nil) (background-color . "#20242c")
             (foreground-color . "#eeeeee") (fullscreen . nil)))
+         ;; Reserve cyan exclusively for the arrows. In particular, the
+         ;; startup echo-area message contains colored help-key-binding
+         ;; glyphs even in -Q (observed in the hosted baseline screenshot).
+         ;; Keep the entire native view in the pixel oracle, rather than
+         ;; masking out the minibuffer or raising its stray-pixel tolerance.
          (set-face-foreground 'quiver-stroke "#00ffff")
-         (dolist (face '(quiver-definition quiver-reference))
-           (set-face-attribute face nil :inherit nil :foreground "#eeeeee"
-                               :background "#444444"))
+         (dolist (face '(quiver-definition quiver-reference help-key-binding
+                         minibuffer-prompt link link-visited))
+           (when (facep face)
+             (set-face-attribute face nil :inherit nil :foreground "#eeeeee"
+                                 :background "#444444")))
+         (message nil)
          (set-frame-size (selected-frame) 80 28)
          (set-frame-position (selected-frame) 40 65)
          (select-frame-set-input-focus (selected-frame))
@@ -126,6 +134,7 @@
                           (set-window-start window 1)
                           (set-window-point window (car source))
                           (list window source target))))
+         (message nil)
          (quiver-ns-ci-next 'split-before))
         ('split-before
          (quiver-ns-ci-shot "split-before" (selected-frame) nil)
