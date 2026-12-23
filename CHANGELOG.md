@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.2
+
+- Fix missing arrows at identifiers with fringe- or margin-only overlay
+  display strings, such as Eglot's refactor-suggestion indicator. Preserve
+  the underlying text glyph bounds while continuing to reject images,
+  inline display strings and mixed strings. See
+  [#46](https://github.com/vidjuheffex/quiver/pull/46).
+
 ## 0.6.1
 
 - Fix [#44](https://github.com/vidjuheffex/quiver/issues/44). On Wayland,
