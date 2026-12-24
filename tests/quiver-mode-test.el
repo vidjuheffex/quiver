@@ -776,7 +776,7 @@
         ,@body))))
 
 (defun quiver-test--two-reference-provider (_query deliver)
-  "Deliver a definition with two distinct references."
+  "Call DELIVER with a definition and two distinct references."
   (funcall deliver (make-quiver-result :definition '(1 . 4)
                                      :references '((5 . 8) (13 . 16))))
   nil)
@@ -797,8 +797,9 @@
      (should (= 1 quiver--requests)))))
 
 (defmacro quiver-test--with-reference-display (display &rest body)
-  "Run BODY with DISPLAY and a fake native renderer for a two-use binding."
-  (declare (indent 1))
+  "Use DISPLAY for a two-use binding and run BODY.
+Bind `renderer' to the fake native renderer for the duration of BODY."
+  (declare (indent 1) (debug (form body)))
   `(quiver-test--with-buffer
     (let ((quiver-backend 'auto)
           (quiver-reference-display ,display)
@@ -834,11 +835,36 @@
       (quiver-test--move 7)
       (should (eq first (quiver--current-session)))
       (quiver-test--move 14)
-      (should-not (eq first (quiver--current-session)))
-      (should (= 1 (length (quiver--session-targets (quiver--current-session))))))
+      (should (equal '((13 . 16)) (mapcar #'quiver--range-positions
+                                          (quiver--session-targets (quiver--current-session))))))
     (quiver-test--move 2)
     (should (= 2 (length (quiver--session-targets (quiver--current-session)))))
     (should (= 1 quiver--requests))))
+
+(ert-deftest quiver-single-wrapped-use-retains-fallback-until-drawn ()
+  (quiver-test--with-reference-display 'single
+    (let ((quiver-highlight-references nil)
+          (quiver-connection-scope 'window))
+      (goto-char 6)
+      (quiver-mode 1)
+      (quiver-test--request-now)
+      (let ((state (quiver--controller-for-window))
+            (session (quiver--current-session)))
+        ;; Move the last glyph of the active use onto the next screen row.
+        (dolist (wrapped '(t nil t))
+          (cl-letf (((symbol-function 'quiver--session-ready-p) (lambda (_) t))
+                    ((symbol-function 'window-inside-pixel-edges)
+                     (lambda (&rest _) '(0 0 800 600)))
+                    ((symbol-function 'quiver--glyph)
+                     (lambda (pos _window)
+                       (list (* pos 20) (if (and wrapped (= pos 7)) 40 10) 10 20))))
+            (quiver--refresh session))
+          (should (eq (quiver--controller-native-ready state) (not wrapped)))
+          (should (equal (when wrapped '(1 5))
+                         (sort (mapcar #'overlay-start (quiver--controller-overlays state))
+                               #'<))))
+        (should (eq session (quiver--current-session)))
+        (should (= 1 quiver--requests))))))
 
 (ert-deftest quiver-single-reference-reuses-full-binding ()
   (quiver-test--with-pointer
@@ -1474,6 +1500,76 @@
        (quiver-mode -1)
        (quiver-clear)))))
 
+(ert-deftest quiver-span-single-use-and-definition-share-one-target ()
+  (quiver-test--with-buffer
+   (let* ((first (selected-window))
+          (second (split-window-below))
+          (quiver-window-scope 'visible)
+          (quiver-connection-scope 'frame)
+          (quiver-reference-display 'single)
+          (quiver-backend 'auto)
+          (quiver--sessions nil)
+          (quiver--renderers (list (cons (window-system)
+                                         (quiver-test--visible-native-descriptor)))))
+     (set-window-buffer second (current-buffer))
+     (set-window-point second 6)
+     (setq quiver-provider-function #'quiver-test--simple-provider)
+     (unwind-protect
+         (progn
+           (quiver-mode 1)
+           (quiver-test--request-now first)
+           (quiver-test--request-now second)
+           (should (= 1 (length quiver--sessions)))
+           (should (quiver--session-for-window first))
+           (select-window second)
+           (quiver--observe)
+           (should (= 1 (length quiver--sessions)))
+           (should (quiver--session-for-window second)))
+       (quiver-mode -1)
+       (quiver-clear)))))
+
+(ert-deftest quiver-span-single-shares-only-matching-targets ()
+  (quiver-test--with-buffer
+   (let* ((first (selected-window))
+          (second (split-window-below))
+          (quiver-window-scope 'visible)
+          (quiver-connection-scope 'frame)
+          (quiver-reference-display 'single)
+          (quiver-backend 'auto)
+          (quiver--sessions nil)
+          (quiver--renderers (list (cons (window-system)
+                                         (quiver-test--visible-native-descriptor)))))
+     (set-window-buffer second (current-buffer))
+     (set-window-point second 2)
+     (goto-char 6)
+     (setq quiver-provider-function #'quiver-test--two-reference-provider)
+     (unwind-protect
+         (progn
+           (quiver-mode 1)
+           (quiver-test--request-now first)
+           (quiver-test--request-now second)
+           (let ((a (quiver--session-for-window first))
+                 (b (quiver--session-for-window second)))
+             (should (and a b))
+             (should (= 1 (length (quiver--session-targets a))))
+             (should (= 2 (length (quiver--session-targets b))))
+             ;; Swap the two selections in one pass.  Neither session
+             ;; should lose ownership based on the other window's old use.
+             (set-window-point second 6)
+             (quiver-test--move 2)
+             (should (eq a (quiver--session-for-window first)))
+             (should (eq b (quiver--session-for-window second)))
+             (should (= 2 (length (quiver--session-targets a))))
+             (should (= 1 (length (quiver--session-targets b))))
+             (quiver-test--move 14)
+             (should (= 2 (length quiver--sessions)))
+             (quiver-test--move 6)
+             (should (= 1 (length quiver--sessions)))
+             (should (eq a (quiver--session-for-window first)))
+             (should (= 2 quiver--requests))))
+       (quiver-mode -1)
+       (quiver-clear)))))
+
 (ert-deftest quiver-span-distinct-bindings-remain-independent ()
   (quiver-test--with-buffer
    (let* ((first (selected-window))
@@ -1723,6 +1819,14 @@
                                                   :references '((5 . 8))))))
              (setf (quiver-query-buffer target-query) remote)
              (should (quiver--same-binding-p a b))
+             ;; Equal offsets in different documents denote distinct uses.
+             (setf (quiver--controller-active-reference b) '(5 . 8))
+             (should-not (quiver--same-targets-p a b))
+             ;; A qualified singleton and its local occurrence share a drawing.
+             (setf (quiver-result-references (quiver--controller-result a))
+                   (list (make-quiver-location :document (quiver-document-snapshot remote)
+                                               :range '(5 . 8))))
+             (should (quiver--same-targets-p a b))
              ;; The same offset in a different file is a different definition.
              (setf (quiver-result-definition (quiver--controller-result a)) '(1 . 4))
              (should-not (quiver--same-binding-p a b))
