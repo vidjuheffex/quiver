@@ -50,6 +50,15 @@ Set globally.  Manual `quiver-draw' remains window-local."
   :type 'number
   :group 'quiver)
 
+(defcustom quiver-reference-display 'all
+  "Choose which references to show for a binding.
+With `single', activating a reference shows only its connection to
+the definition.  Activating the definition always shows all uses.
+Results without a definition keep all their highlights."
+  :type '(choice (const :tag "All references" all)
+                 (const :tag "Only the active reference at a use" single))
+  :group 'quiver)
+
 (defcustom quiver-activation 'point
   "Choose what activates semantic binding annotations.
 `point' follows the editing cursor, `hover' follows the mouse pointer,
@@ -137,7 +146,7 @@ can use it to identify a connection or a semantic revision.")
 (defvar-local quiver-mode nil)
 (cl-defstruct quiver--controller
   query timer cancel completed result overlays renderer render-error started-at
-  native-ready retry-timer retry-delay)
+  native-ready retry-timer retry-delay active-reference)
 
 ;; Each controller owns the query, timers, highlights and eventual native
 ;; session of one window.  Window scope is independent of provider identity
@@ -421,6 +430,12 @@ dispatch; never reconstruct a target's old revision after the response."
   "Return non-nil if half-open integer RANGE contains POSITION."
   (and (consp range) (<= (car range) position) (< position (cdr range))))
 
+(defun quiver--reference-at (result position buffer)
+  "Return the reference in RESULT containing POSITION in BUFFER, or nil."
+  (cl-find-if (lambda (ref)
+                (quiver--contains-p (quiver--local-range ref buffer) position))
+              (quiver-result-references result)))
+
 (defun quiver--result-contains-p (result position &optional buffer)
   "Return non-nil if RESULT includes POSITION in BUFFER, default current.
 Remote integer offsets cannot accidentally match the local cursor."
@@ -428,9 +443,7 @@ Remote integer offsets cannot accidentally match the local cursor."
     (and result
          (or (quiver--contains-p
               (quiver--local-range (quiver-result-definition result) buffer) position)
-             (cl-some (lambda (endpoint)
-                        (quiver--contains-p (quiver--local-range endpoint buffer) position))
-                      (quiver-result-references result))))))
+             (quiver--reference-at result position buffer)))))
 
 (defun quiver--result-documents (result)
   "Return RESULT's unique qualified document dependencies."
@@ -559,6 +572,10 @@ Called with QUERY's buffer current.  Cache keys never retain windows."
   (when-let* ((cancel (quiver--controller-cancel state)))
     (setf (quiver--controller-cancel state) nil)
     (ignore-errors (funcall cancel)))
+  (quiver--clear-drawing state))
+
+(defun quiver--clear-drawing (state)
+  "Release only STATE's visual resources, retaining its semantic result."
   (mapc #'delete-overlay (quiver--controller-overlays state))
   (setf (quiver--controller-overlays state) nil)
   (quiver--clear-session (quiver--controller-renderer state))
@@ -604,6 +621,30 @@ retired controllers may regain ownership or clear a replacement."
         (overlay-put overlay 'evaporate t)
         (push overlay (quiver--controller-overlays state))))))
 
+(defun quiver--display-references (state)
+  "Return the endpoints to draw for STATE, preserving the full result."
+  (if-let* ((ref (quiver--controller-active-reference state)))
+      (list ref)
+    (quiver-result-references (quiver--controller-result state))))
+
+(defun quiver--active-reference (result query)
+  "Return the reference to display for QUERY, or nil to show all of RESULT."
+  (with-current-buffer (quiver-query-buffer query)
+    (when-let* (((eq quiver-reference-display 'single))
+                (def (quiver-result-definition result))
+                (pos (quiver-query-position query))
+                (buffer (current-buffer))
+                ((not (quiver--contains-p (quiver--local-range def buffer) pos))))
+      (quiver--reference-at result pos buffer))))
+
+(defun quiver--select-reference (state query)
+  "Update STATE's drawing selection for QUERY without changing its binding."
+  (when-let* ((result (quiver--controller-result state)))
+    (let ((ref (quiver--active-reference result query)))
+      (unless (eq ref (quiver--controller-active-reference state))
+        (quiver--clear-drawing state)
+        (setf (quiver--controller-active-reference state) ref)))))
+
 (defun quiver--sync-highlights (state)
   "Show STATE's result when native rendering is pending or unavailable.
 Do not duplicate existing highlights on repeated failures."
@@ -617,7 +658,7 @@ Do not duplicate existing highlights on repeated failures."
             (unless (quiver--controller-overlays state)
               (quiver--add-highlight state (quiver-result-definition result)
                                      'quiver-definition)
-              (dolist (range (quiver-result-references result))
+              (dolist (range (quiver--display-references state))
                 (quiver--add-highlight state range 'quiver-reference)))
           (mapc #'delete-overlay (quiver--controller-overlays state))
           (setf (quiver--controller-overlays state) nil))))))
@@ -759,10 +800,11 @@ A successfully hidden spanning drawing retains its binding and fallback."
          (buffer (quiver-query-buffer query))
          (definition (if (quiver--spanning-p) (quiver-result-definition result)
                        (quiver--local-range (quiver-result-definition result) buffer)))
-         (references (if (quiver--spanning-p) (quiver-result-references result)
+         (refs (quiver--display-references state))
+         (references (if (quiver--spanning-p) refs
                        (delq nil (mapcar (lambda (endpoint)
                                           (quiver--local-range endpoint buffer))
-                                        (quiver-result-references result))))))
+                                        refs)))))
     (with-current-buffer buffer
       (when (and (quiver--controller-owned-p state)
                  (not (quiver--controller-renderer state))
@@ -876,6 +918,7 @@ When CACHED is non-nil, reuse a previously accepted semantic result."
           (when-let* ((result (quiver--valid-result raw-result query)))
             (setf (quiver--controller-result state) result)
             (unless cached (quiver--cache-store query result))
+            (quiver--select-reference state query)
             (quiver--annotate state result))
         (error (quiver--dispose state)
                (message "Quiver provider result: %s" (error-message-string err)))))))
@@ -1028,7 +1071,9 @@ transitions, including focus return after the last controller retired."
       (quiver--prune-span-owners))
     (dolist (entry queries)
       (if-let* ((state (quiver--controller-for-window (car entry))))
-          (quiver--reconcile-native state)
+          (progn
+            (quiver--select-reference state (cdr entry))
+            (quiver--reconcile-native state))
         ;; Cancellation may have invoked a provider callback or changed
         ;; window state.  Revalidate before installing a replacement.
         (unless (quiver--frame-focus-confirming-p)

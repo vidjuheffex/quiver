@@ -10,6 +10,7 @@ routing and a native renderer when available.
 
 - `quiver-backend`: `auto` (native where available, otherwise highlights) or `highlight`. Auto mode keeps highlights if native attachment or a later update fails, and retries a supported graphical backend with exponential backoff (0.5–15 seconds) while the same binding remains eligible in its window. Recovery reuses the accepted semantic result without contacting the language server; it never compiles a module or replaces a manual drawing. Highlight-only and unsupported window systems do not retry.
 - `quiver-activation`: `point` (default), `hover`, or `both`.
+- `quiver-reference-display`: `all` (default, shows every reference) or `single`. With the latter, point or hover on a use shows only its connection to the definition. The definition still shows all uses. Results without a definition retain all highlights. The full binding stays cached.
 - `quiver-frame-scope`: `selected` (default), or `visible` for independent annotations in visible top-level frames on the selected graphical terminal.
 - `quiver-window-scope`: `selected` (default), or `visible` for simultaneous independent annotations in each eligible frame.
 - `quiver-connection-scope`: `window` (default), or `frame` to connect visible endpoints in compatible documents in the same frame.
