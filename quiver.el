@@ -1555,6 +1555,27 @@ geometry key is sampled on the Emacs thread, never from a GTK callback."
     (remove-hook 'delete-frame-functions #'quiver--frame-deleted)
     (remove-hook 'kill-emacs-hook #'quiver-clear)))
 
+(defun quiver--retarget-session (session targets)
+  "Replace SESSION's target markers with markers for TARGETS and redraw."
+  (let* ((buffer (quiver--session-buffer session))
+         (spanning (quiver--session-spanning session))
+         (before (and spanning (quiver--session-buffers session)))
+         ranges)
+    (unwind-protect
+        (progn
+          (dolist (target targets)
+            (push (quiver--make-endpoint-range target buffer spanning) ranges))
+          (mapc #'quiver--free-range (quiver--session-targets session))
+          (setf (quiver--session-targets session) (nreverse ranges)
+                (quiver--session-last-geometry session) nil)
+          (setq ranges nil))
+      (mapc #'quiver--free-range ranges))
+    (when spanning
+      (let ((after (quiver--session-buffers session)))
+        (mapc #'quiver--install-hooks (cl-set-difference after before))
+        (quiver--remove-unused-hooks (cl-set-difference before after))))
+    (quiver--queue-session session)))
+
 (defun quiver--release-session (session)
   "Release SESSION's resources after invalidating registry ownership."
   (quiver--cancel-redraw session)
