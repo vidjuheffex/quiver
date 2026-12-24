@@ -436,7 +436,7 @@ dispatch; never reconstruct a target's old revision after the response."
                 (quiver--contains-p (quiver--local-range ref buffer) position))
               (quiver-result-references result)))
 
-(defun quiver--result-contains-p (result position &optional buffer)
+(defun quiver--occurrence-at (result position &optional buffer)
   "Find the occurrence in RESULT at POSITION in BUFFER.
 Return t for the definition, the matching reference for a use, or nil
 if neither matches.  BUFFER defaults to the current buffer."
@@ -497,8 +497,8 @@ Called with QUERY's buffer current.  Cache keys never retain windows."
     (let ((entry
            (cl-find-if
             (lambda (item)
-              (quiver--result-contains-p (quiver--cache-entry-result item)
-                                         (quiver-query-position query)))
+              (quiver--occurrence-at (quiver--cache-entry-result item)
+                                     (quiver-query-position query)))
             quiver--cache)))
       (if entry
           (progn
@@ -556,7 +556,7 @@ when STATE is non-nil."
   (let ((pos (quiver-query-position query)))
     (if (and state (eql pos (quiver--controller-match-position state)))
         (quiver--controller-match state)
-      (when-let* ((hit (quiver--result-contains-p result pos (quiver-query-buffer query))))
+      (when-let* ((hit (quiver--occurrence-at result pos (quiver-query-buffer query))))
         (when state
           (setf (quiver--controller-match-position state) pos
                 (quiver--controller-match state) hit))
