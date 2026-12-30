@@ -1574,6 +1574,7 @@ geometry key is sampled on the Emacs thread, never from a GTK callback."
       (let ((after (quiver--session-buffers session)))
         (mapc #'quiver--install-hooks (cl-set-difference after before))
         (quiver--remove-unused-hooks (cl-set-difference before after))))
+    (quiver--hide-surface session)
     (quiver--queue-session session)))
 
 (defun quiver--release-session (session)

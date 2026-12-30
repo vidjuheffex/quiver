@@ -841,6 +841,22 @@ Bind `renderer' to the fake native renderer for the duration of BODY."
     (should (= 2 (length (quiver--session-targets (quiver--current-session)))))
     (should (= 1 quiver--requests))))
 
+(ert-deftest quiver-single-hides-old-arrow-before-redraw ()
+  (quiver-test--with-reference-display 'single
+    (goto-char 6)
+    (quiver-mode 1)
+    (quiver-test--request-now)
+    (let ((session (quiver--current-session))
+          (visible t))
+      (quiver--cancel-redraw session)
+      (setf (quiver--renderer-hide renderer) (lambda () (setq visible nil)))
+      (quiver-test--move 7)
+      (should visible)
+      (quiver-test--move 14)
+      (should-not visible)
+      (should (eq session (quiver--current-session)))
+      (should (timerp (quiver--session-timer session))))))
+
 (ert-deftest quiver-single-wrapped-use-retains-fallback-until-drawn ()
   (quiver-test--with-reference-display 'single
     (let ((quiver-highlight-references nil)
