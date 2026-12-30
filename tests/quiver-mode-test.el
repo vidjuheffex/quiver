@@ -1500,6 +1500,43 @@ Bind `renderer' to the fake native renderer for the duration of BODY."
        (quiver-mode -1)
        (quiver-clear)))))
 
+(ert-deftest quiver-span-all-shares-partial-results ()
+  (quiver-test--with-buffer
+   (let* ((first (selected-window))
+          (second (split-window-below))
+          (quiver-window-scope 'visible)
+          (quiver-connection-scope 'frame)
+          (quiver-reference-display 'all)
+          (quiver-backend 'auto)
+          (quiver--sessions nil)
+          (quiver--renderers (list (cons (window-system)
+                                         (quiver-test--visible-native-descriptor)))))
+     (set-window-buffer second (current-buffer))
+     (set-window-point second 14)
+     (setq quiver-provider-function
+           (lambda (query deliver)
+             (funcall deliver
+                      (make-quiver-result
+                       :definition '(1 . 4) :uncacheable t
+                       :references (if (eq first (quiver-query-window query))
+                                       '((5 . 8))
+                                     '((5 . 8) (13 . 16)))))
+             nil))
+     (unwind-protect
+         (progn
+           (quiver-mode 1)
+           (quiver-test--request-now first)
+           (quiver-test--request-now second)
+           (dolist (window (list first second))
+             (select-window window)
+             (quiver--observe)
+             (should (= 1 (length quiver--sessions)))
+             (should (= (if (eq window first) 1 2)
+                        (length (quiver--session-targets
+                                 (quiver--session-for-window window)))))))
+       (quiver-mode -1)
+       (quiver-clear)))))
+
 (ert-deftest quiver-span-single-use-and-definition-share-one-target ()
   (quiver-test--with-buffer
    (let* ((first (selected-window))
@@ -1821,12 +1858,12 @@ Bind `renderer' to the fake native renderer for the duration of BODY."
              (should (quiver--same-binding-p a b))
              ;; Equal offsets in different documents denote distinct uses.
              (setf (quiver--controller-active-reference b) '(5 . 8))
-             (should-not (quiver--same-targets-p a b))
+             (should-not (quiver--can-share-drawing-p a b))
              ;; A qualified singleton and its local occurrence share a drawing.
              (setf (quiver-result-references (quiver--controller-result a))
                    (list (make-quiver-location :document (quiver-document-snapshot remote)
                                                :range '(5 . 8))))
-             (should (quiver--same-targets-p a b))
+             (should (quiver--can-share-drawing-p a b))
              ;; The same offset in a different file is a different definition.
              (setf (quiver-result-definition (quiver--controller-result a)) '(1 . 4))
              (should-not (quiver--same-binding-p a b))

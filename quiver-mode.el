@@ -744,10 +744,13 @@ do not start a recovery timer."
                          (and (null (cdr refs)) (car refs)))))
       (quiver--endpoint-key ref (quiver-query-buffer (quiver--controller-query state))))))
 
-(defun quiver--same-targets-p (state other)
-  "Return non-nil if STATE and OTHER select the same targets for one binding.
-Assume two full views with multiple references show the same uses."
-  (equal (quiver--selected-target state) (quiver--selected-target other)))
+(defun quiver--can-share-drawing-p (state other)
+  "Return non-nil if STATE and OTHER can share a drawing for one binding.
+Unfiltered views share a drawing even when provider results are partial."
+  (or (and (null (quiver--controller-active-reference state))
+           (null (quiver--controller-active-reference other)))
+      (equal (quiver--selected-target state)
+             (quiver--selected-target other))))
 
 (defun quiver--native-primary-p (state)
   "Whether STATE is the preferred native owner of its spanning binding.
@@ -760,7 +763,7 @@ may suppress a peer; pending or unrelated queries cannot do so."
                       until (eq window owner)
                       thereis (and candidate
                                    (quiver--same-binding-p state candidate)
-                                   (quiver--same-targets-p state candidate)
+                                   (quiver--can-share-drawing-p state candidate)
                                    (quiver--binding-current-p candidate)))))))
 
 (defun quiver--native-slot-available-p (state)
