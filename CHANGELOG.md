@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0
+
+- Add an opt-in DrRacket-style display mode with
+  `(setq quiver-reference-display 'single)`. Activating a use draws only
+  its connection to the definition; activating the definition still shows
+  all uses. The default `all` mode is unchanged. Results without a
+  definition continue to highlight all references.
+- Reuse the complete semantic result and native rendering session when
+  moving between uses, preserve fallback highlights for wrapped references,
+  and keep independent split-window selections consistent.
+- Thanks to Jason Hemann for the contribution
+  ([#48](https://github.com/vidjuheffex/quiver/pull/48)).
+
 ## 0.6.2
 
 - Fix missing arrows at identifiers with fringe- or margin-only overlay
