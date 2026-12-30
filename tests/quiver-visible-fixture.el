@@ -11,8 +11,8 @@
   "Deliver the fixture binding containing QUERY's captured position."
   (funcall deliver
            (cl-find-if (lambda (binding)
-                         (quiver--result-contains-p binding
-                                                    (quiver-query-position query)))
+                         (quiver--occurrence-at binding
+                                                (quiver-query-position query)))
                        quiver-visible-test-bindings))
   nil)
 

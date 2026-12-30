@@ -33,8 +33,8 @@ This is a test double, not a Scheme parser or a textual search provider."
     (funcall deliver
              (when (equal quiver-mock--tick (quiver-query-tick query))
                (cl-find-if (lambda (binding)
-                             (quiver--result-contains-p binding
-                                                                (quiver-query-position query)))
+                             (quiver--occurrence-at binding
+                                                    (quiver-query-position query)))
                            quiver-mock--bindings))))
   nil)
 

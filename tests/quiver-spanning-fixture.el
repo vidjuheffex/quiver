@@ -11,8 +11,8 @@
 (defun quiver-span-test-provider (query deliver)
   "Return only the fixture binding containing QUERY's position."
   (funcall deliver
-           (when (quiver--result-contains-p quiver-span-test-binding
-                                             (quiver-query-position query))
+           (when (quiver--occurrence-at quiver-span-test-binding
+                                        (quiver-query-position query))
              quiver-span-test-binding))
   nil)
 
