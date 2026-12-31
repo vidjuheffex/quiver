@@ -882,6 +882,37 @@ Bind `renderer' to the fake native renderer for the duration of BODY."
         (should (eq session (quiver--current-session)))
         (should (= 1 quiver--requests))))))
 
+(ert-deftest quiver-zero-opacity-retains-fallback-until-visible ()
+  (dolist (display '(all single))
+    (quiver-test--with-reference-display display
+      (let ((quiver-highlight-references nil)
+            (quiver-opacity 0.85))
+        (goto-char 6)
+        (quiver-mode 1)
+        (quiver-test--request-now)
+        (let ((state (quiver--controller-for-window))
+              (session (quiver--current-session)))
+          ;; A successful native update can have valid curves but draw
+          ;; nothing at zero opacity.  The same session can become visible
+          ;; again without another semantic request.
+          (dolist (opacity '(0.85 0 0.85 0 0.85))
+            (setq quiver-opacity opacity)
+            (cl-letf (((symbol-function 'quiver--session-ready-p) (lambda (_) t))
+                      ((symbol-function 'window-inside-pixel-edges)
+                       (lambda (&rest _) '(0 0 800 600)))
+                      ((symbol-function 'quiver--glyph)
+                       (lambda (pos _window) (list (* pos 20) 10 10 20))))
+              (quiver--refresh session))
+            (should (plist-get (quiver--session-last-geometry session) :curves))
+            (should (eq (quiver--controller-native-ready state) (> opacity 0)))
+            (should (equal (when (zerop opacity)
+                             (if (eq display 'single) '(1 5) '(1 5 13)))
+                           (sort (mapcar #'overlay-start (quiver--controller-overlays state))
+                                 #'<)))
+            (should (eq session (quiver--current-session)))
+            (should-not (quiver--controller-retry-timer state)))
+          (should (= 1 quiver--requests)))))))
+
 (ert-deftest quiver-single-reference-reuses-full-binding ()
   (quiver-test--with-pointer
    (let ((quiver-reference-display 'single)

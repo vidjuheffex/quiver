@@ -808,13 +808,17 @@ remain exclusive.  This check never loads a native module."
 (defun quiver--native-status (state session err)
   "Receive native SESSION's update result for its owning controller STATE.
 A retired controller or session must never clear a newer surface.
-Keep fallback highlights for hidden spanning drawings and single uses."
+Keep fallback highlights for zero opacity, hidden spanning drawings and
+single uses that cannot be drawn."
   (when (and (quiver--controller-owned-p state)
              (quiver--session-owned-p session)
              (eq session (quiver--controller-renderer state)))
     (let* ((needs-arrow (or (quiver--session-spanning session)
                             (quiver--controller-active-reference state)))
            (ready (and (not err)
+                       (> (buffer-local-value 'quiver-opacity
+                                              (quiver--session-buffer session))
+                          0)
                        (or (not needs-arrow)
                            (plist-get (quiver--session-last-geometry session) :curves))
                        t)))
