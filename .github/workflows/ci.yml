@@ -327,3 +327,48 @@ jobs:
             test "$RUN_TESTS" = false
             test "$TEST_RESULT" = skipped
           fi
+
+  release:
+    name: Publish GitHub release
+    needs: [test, result]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate tag and extract release notes
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          package = Path("quiver.el").read_text(encoding="utf-8")
+          version = re.search(r"^;; Version: (\d+\.\d+\.\d+)$", package, re.M)
+          if not version or tag != "v" + version[1]:
+              raise SystemExit(f"{tag} does not match the Quiver package version")
+
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          sections = re.split(r"^## (.+)$", changelog, flags=re.M)
+          if len(sections) < 5 or sections[1] != "Unreleased" or sections[3] != version[1]:
+              raise SystemExit(f"Expected {tag} immediately below Unreleased")
+          notes = sections[4].strip()
+          if not notes:
+              raise SystemExit(f"Missing release notes for {tag}")
+          Path("release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          PY
+      - name: Publish once for this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release already exists for $GITHUB_REF_NAME"
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Quiver $GITHUB_REF_NAME" --notes-file release-notes.md

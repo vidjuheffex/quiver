@@ -17,8 +17,10 @@ to origin. This requires direct push access to main.
 
 Use `ARGS=--no-push` to create the commit and tag locally. To publish those
 refs later or retry a rejected push, use `git push --atomic origin main refs/tags/vX.Y.Z`
-with the actual version. Wait for tag CI before publishing the GitHub release
-manually with the changelog notes.
+with the actual version. The tag push runs the full CI suite. Once it passes,
+GitHub Actions publishes a source-only release using the matching changelog
+section. If publication fails, rerun the failed job on the tag workflow.
+An existing release is left untouched.
 
 ## Historical 0.6.0 release candidate
 
@@ -59,7 +61,7 @@ claimed as verified.
 - [ ] Check the Unreleased notes and confirm the current version matches the latest released heading.
 - [ ] Merge the release preparation PR.
 - [ ] Run the chosen release command above and verify tag CI.
-- [ ] Publish a GitHub release with notes and no prebuilt native binary.
+- [ ] Verify that the tag workflow published the GitHub release with the expected notes.
 - [ ] Submit a single-recipe PR to MELPA, following its [current contributor guidelines](https://github.com/melpa/melpa/blob/master/CONTRIBUTING.org).
 
 The proposed recipe is [packaging/melpa/quiver](../packaging/melpa/quiver).
