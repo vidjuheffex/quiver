@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.1
+
 - Preserve semantic fallback highlighting when arrow opacity is zero.
 
 ## 0.7.0
