@@ -18,7 +18,7 @@ routing and a native renderer when available.
 - `quiver-hover-delay`: 0.15 seconds of stable pointer hits before an uncached hover request.
 - `quiver-hover-poll-interval`: 0.1 seconds between passive pointer samples (minimum 0.05).
 - `quiver-cache-size`, `quiver-cache-ttl`: 32 positive results per buffer, expiring 15 seconds after the original response. Set either to zero to disable reuse across bindings.
-- `quiver-highlight-references`: whether to highlight endpoints alongside arrows; fallback always highlights.
+- `quiver-highlight-references`: whether to highlight endpoints alongside arrows; fallback always highlights. Zero arrow opacity also retains fallback highlights.
 - `quiver-line-width`, `quiver-opacity`, `quiver-max-arrows`: appearance and visible arrow limit.
 - `quiver-x11-rendering`: `binary` (default) or `alpha` (composited with fallback).
 - `quiver-routing`: `adaptive` (default), `obstacle-aware` (bounded text and crossing avoidance), or `classic` (the original algorithm).
