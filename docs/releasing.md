@@ -1,6 +1,26 @@
 # Releasing Quiver
 
-## 0.6.0 release candidate
+## Release commands
+
+Include notes under `## Unreleased` in the reviewed PR. Leave the version
+in `quiver.el` unchanged. After completing the checks below and merging,
+update your local `main` and start with a clean working tree.
+
+```sh
+make release-patch ARGS=--dry-run
+```
+
+Choose one of `make release-patch`, `make release-minor` or `make release-major`.
+Each uses Python 3 and Git to bump the package version, move the notes into
+a versioned section, commit, tag `vX.Y.Z` and push main and the tag together
+to origin. This requires direct push access to main.
+
+Use `ARGS=--no-push` to create the commit and tag locally. To publish those
+refs later or retry a rejected push, use `git push --atomic origin main refs/tags/vX.Y.Z`
+with the actual version. Wait for tag CI before publishing the GitHub release
+manually with the changelog notes.
+
+## Historical 0.6.0 release candidate
 
 The four roadmap milestones are merged in main at `e70eca902`.
 The [full integration run](https://github.com/vidjuheffex/quiver/actions/runs/49168809717)
@@ -36,9 +56,9 @@ claimed as verified.
 - [ ] Verify the end-to-end visible-window suite on X11, Wayland and Windows, including independent recovery and cleanup. For 0.5.0 the feature integration passed [all 17 CI jobs](https://github.com/vidjuheffex/quiver/actions/runs/49093752336); recheck the release commit.
 - [ ] Verify all three native Windows GUI lanes, including the installed build and worker-loss recovery. Where available, smoke-test on a physical Windows desktop; CI uses Windows Server 2025 with native Emacs 30.2 x64.
 - [ ] Review the existing real Eglot demo GIF in the README and capture a new cross-file or multi-frame screenshot/recording for 0.6.0 if available.
-- [ ] Confirm version in quiver.el and CHANGELOG.md.
+- [ ] Check the Unreleased notes and confirm the current version matches the latest released heading.
 - [ ] Merge the release preparation PR.
-- [ ] Tag the reviewed version (for example, `v0.2.0`) and push the tag.
+- [ ] Run the chosen release command above and verify tag CI.
 - [ ] Publish a GitHub release with notes and no prebuilt native binary.
 - [ ] Submit a single-recipe PR to MELPA, following its [current contributor guidelines](https://github.com/melpa/melpa/blob/master/CONTRIBUTING.org).
 

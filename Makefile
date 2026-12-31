@@ -13,6 +13,10 @@ byte-compile:
 package-smoke:
 	"$(EMACS)" -Q --batch -l tests/quiver-package-smoke.el
 
+.PHONY: release-patch release-minor release-major
+release-patch release-minor release-major:
+	python3 tools/make_release.py --$(@:release-%=%) $(ARGS)
+
 # Release checks; dependencies are installed explicitly, not by Quiver.
 package-lint:
 	"$(EMACS)" -Q --batch -l tests/quiver-package-lint.el

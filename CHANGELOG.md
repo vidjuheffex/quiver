@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Preserve semantic fallback highlighting when arrow opacity is zero.
+
 ## 0.7.0
 
 - Add an opt-in DrRacket-style display mode with
